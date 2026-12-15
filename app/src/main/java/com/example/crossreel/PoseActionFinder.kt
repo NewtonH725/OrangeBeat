@@ -20,10 +20,11 @@ import kotlin.math.abs
 suspend fun findActionPeaks(context: Context, videoUri: Uri, durationMs: Long): List<Long> = withContext(Dispatchers.IO) {
     val retriever = MediaMetadataRetriever()
     try {
+        if (durationMs <= 0L) return@withContext emptyList()
         retriever.setDataSource(context, videoUri)
         
-        // Extract 10 frames evenly spaced
-        val numFrames = 10
+        // Campionamento adattivo alla durata (10..20 frame) per coprire anche clip lunghe da 40s+
+        val numFrames = (durationMs / 2500L).toInt().coerceIn(10, 20)
         val intervalMs = durationMs / (numFrames + 1)
         
         val options = PoseDetectorOptions.Builder()
@@ -37,9 +38,8 @@ suspend fun findActionPeaks(context: Context, videoUri: Uri, durationMs: Long): 
             for (i in 1..numFrames) {
                 val timeMs = i * intervalMs
                 val timeUs = timeMs * 1000L
-                // Estrae frame scalati a 480x270: 95% meno RAM e 3x più veloce su video 4K/1080p
+                // Estrae solo frame scalati a 480x270 per prevenire OOM su video 4K
                 val bitmap = retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, 480, 270)
-                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                     ?: continue
                 
                 try {
@@ -66,20 +66,27 @@ suspend fun findActionPeaks(context: Context, videoUri: Uri, durationMs: Long): 
                 }
             }
             
-            // Identify timestamps with a sudden, large vertical displacement
+            // Soglia locale a finestra mobile (±2 intervalli) per non far cannibalizzare i picchi da una sola zona
             val peaks = mutableListOf<Long>()
             if (frameData.size > 1) {
-                var totalDisplacement = 0f
+                val displacements = ArrayList<Pair<Long, Float>>(frameData.size - 1)
                 for (i in 1 until frameData.size) {
-                    totalDisplacement += abs(frameData[i].second - frameData[i - 1].second)
+                    val disp = abs(frameData[i].second - frameData[i - 1].second)
+                    displacements.add(Pair(frameData[i].first, disp))
                 }
-                val avgDisplacement = totalDisplacement / (frameData.size - 1)
-                val threshold = avgDisplacement * 1.5f
-                
-                for (i in 1 until frameData.size) {
-                    val displacement = abs(frameData[i].second - frameData[i - 1].second)
-                    if (displacement > threshold && displacement > 8f) {
-                        peaks.add(frameData[i].first)
+                for (k in displacements.indices) {
+                    val wStart = (k - 2).coerceAtLeast(0)
+                    val wEnd = (k + 2).coerceAtMost(displacements.lastIndex)
+                    var sum = 0f
+                    var count = 0
+                    for (j in wStart..wEnd) {
+                        sum += displacements[j].second
+                        count++
+                    }
+                    val localAvg = if (count > 0) sum / count else 0f
+                    val disp = displacements[k].second
+                    if (disp > localAvg * 1.35f && disp > 8f) {
+                        peaks.add(displacements[k].first)
                     }
                 }
             }

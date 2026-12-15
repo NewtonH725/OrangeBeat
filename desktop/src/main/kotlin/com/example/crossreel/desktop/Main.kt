@@ -38,6 +38,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.awt.FileDialog
@@ -142,6 +144,7 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
     var totalUsableSourceMs by remember { mutableLongStateOf(0L) }
     var detectedOutputFps by remember { mutableIntStateOf(30) }
     var selectedDuration by remember { mutableIntStateOf(15) }
+    var selectedDirectorStyle by remember { mutableStateOf(DirectorStyle.BALANCED) }
     var selectedSoundtrack by remember { mutableStateOf("Rock") }
     var selectedColorPreset by remember { mutableStateOf(ColorPreset.NONE) }
     var selectedVfxPreset by remember { mutableStateOf(VfxPreset.NONE) }
@@ -402,6 +405,25 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
+                Text("STILE REGIA AI", color = FlameOrange, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp)
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(DirectorStyle.entries) { style ->
+                        FilterChip(
+                            selected = style == selectedDirectorStyle,
+                            onClick = { if (!isProcessing) selectedDirectorStyle = style },
+                            label = { Text(style.chipLabel, fontWeight = FontWeight.Bold) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = selectedDirectorStyle.description,
+                    color = TextMuted,
+                    fontSize = 11.sp
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
                 Text("COLONNA SONORA", color = FlameOrange, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp)
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -478,17 +500,21 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                             scope.launch {
                                 try {
                                     statusText = "1/4 Analisi cinetica clip (SAD 64×64)..."
+                                    val analysisSemaphore = Semaphore(3)
                                     val analyzed = withContext(Dispatchers.Default) {
                                         selectedVideos.map { file ->
                                             async {
-                                                val probe = DesktopMediaAnalyzer.probeVideo(file)
-                                                val analysis = DesktopMediaAnalyzer.analyzeMotionAndPeaks(file, probe.durationMs)
-                                                SharedVideoMetadata(
-                                                    id = file.absolutePath,
-                                                    durationMs = probe.durationMs,
-                                                    motionScore = analysis.motionScore,
-                                                    actionPeaks = analysis.actionPeaksMs
-                                                )
+                                                analysisSemaphore.withPermit {
+                                                    val probe = DesktopMediaAnalyzer.probeVideo(file)
+                                                    val analysis = DesktopMediaAnalyzer.analyzeMotionAndPeaks(file, probe.durationMs)
+                                                    SharedVideoMetadata(
+                                                        id = file.absolutePath,
+                                                        durationMs = probe.durationMs,
+                                                        motionScore = analysis.motionScore,
+                                                        actionPeaks = analysis.actionPeaksMs,
+                                                        motionTimeline = analysis.motionTimeline
+                                                    )
+                                                }
                                             }
                                         }.awaitAll()
                                     }
@@ -508,7 +534,8 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                                             beatTimestamps = audioSession.slicePlan.beatTimestampsMs,
                                             targetDurationSec = selectedDuration,
                                             audioEnergyBuckets = audioSession.slicePlan.energyBuckets,
-                                            effectiveBpm = audioSession.slicePlan.effectiveBpm
+                                            effectiveBpm = audioSession.slicePlan.effectiveBpm,
+                                            directorStyle = selectedDirectorStyle
                                         )
                                     }
 

@@ -1,0 +1,201 @@
+package com.example.crossreel
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+class AiDirectorSmartSubClipTest {
+
+    private fun buildMixed40sClip(id: String): SharedVideoMetadata {
+        // 40s: 0..13s Bike 1 (calma viva ~0.16), 13..27s SkiErg (esplosiva ~0.85), 27..40s Bike 2 (calma viva ~0.18)
+        val timeline = (1..19).map { idx ->
+            val timeMs = idx * 2000L
+            val score = when {
+                timeMs < 13_000L -> 0.16f
+                timeMs < 27_000L -> 0.85f
+                else -> 0.18f
+            }
+            MotionTimelineSample(timeMs = timeMs, score = score)
+        }
+        return SharedVideoMetadata(
+            id = id,
+            durationMs = 40_000L,
+            motionScore = 0.45f,
+            actionPeaks = listOf(16_000L, 20_000L, 24_000L),
+            motionTimeline = timeline
+        )
+    }
+
+    @Test
+    fun balancedMode_splitsLong40sClipAndIncludesBikeZonesIn30s45s60s() {
+        val mixed40s = buildMixed40sClip("mixed_40s")
+        val fastSki = SharedVideoMetadata(
+            id = "fast_ski",
+            durationMs = 10_000L,
+            motionScore = 0.88f,
+            actionPeaks = listOf(3000L, 6500L),
+            motionTimeline = listOf(
+                MotionTimelineSample(2000L, 0.85f),
+                MotionTimelineSample(5000L, 0.90f),
+                MotionTimelineSample(8000L, 0.86f)
+            )
+        )
+        val videos = listOf(mixed40s, fastSki)
+        val director = AiDirectorCore()
+
+        for (durationSec in listOf(30, 45, 60)) {
+            val targetMs = durationSec * 1000L
+            val beats = OnsetAudioAnalyzerCore.generateRegularBeats(140.0, targetMs)
+            // Energia musicale alta e costante (simula Rock/Techno dopo Best-Window Drop Scanner)
+            val energy = FloatArray((targetMs / OnsetAudioAnalyzerCore.ENERGY_BUCKET_MS).toInt()) { 0.84f }
+
+            val plan = director.generateEditPlan(
+                videos = videos,
+                beatTimestamps = beats,
+                targetDurationSec = durationSec,
+                audioEnergyBuckets = energy,
+                effectiveBpm = 140,
+                directorStyle = DirectorStyle.BALANCED
+            )
+
+            assertTrue("Il piano da ${durationSec}s non deve essere vuoto", plan.isNotEmpty())
+
+            val totalTimelineMs = plan.sumOf { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() }
+            assertTrue(
+                "Durata timeline (${totalTimelineMs}ms) distante dal target (${targetMs}ms) su ${durationSec}s",
+                abs(totalTimelineMs - targetMs) <= 200L
+            )
+
+            val bikeCuts = plan.filter { cut ->
+                cut.videoIndex == 0 && (cut.endTimeMs <= 13_500L || cut.startTimeMs >= 26_500L)
+            }
+            assertTrue(
+                "Su ${durationSec}s in modalità Bilanciato devono essere incluse le zone Bike della clip da 40s (trovate: ${bikeCuts.size})",
+                bikeCuts.isNotEmpty()
+            )
+
+            val calmCuts = plan.filter { it.section == "INTRO" || it.section == "BREAKDOWN" }
+            assertTrue("Su ${durationSec}s devono essere presenti sezioni INTRO/BREAKDOWN", calmCuts.isNotEmpty())
+
+            val hasExtendedCalmCut = calmCuts.any { cut ->
+                val tlMs = ((cut.endTimeMs - cut.startTimeMs) / cut.speed).toLong()
+                tlMs >= 1450L
+            }
+            assertTrue("Almeno un intermezzo calmo su ${durationSec}s deve avere durata distesa >= 1450ms", hasExtendedCalmCut)
+        }
+    }
+
+    @Test
+    fun adrenalineMode_allocatesMoreTimelineToHighMotionThanBalanced() {
+        val mixed40s = buildMixed40sClip("mixed_40s")
+        val fastSki = SharedVideoMetadata(
+            id = "fast_ski",
+            durationMs = 10_000L,
+            motionScore = 0.90f,
+            actionPeaks = listOf(3000L, 6500L),
+            motionTimeline = listOf(
+                MotionTimelineSample(2000L, 0.88f),
+                MotionTimelineSample(5000L, 0.92f),
+                MotionTimelineSample(8000L, 0.89f)
+            )
+        )
+        val videos = listOf(mixed40s, fastSki)
+        val beats = OnsetAudioAnalyzerCore.generateRegularBeats(140.0, 45_000L)
+        val energy = FloatArray(90) { 0.85f }
+        val director = AiDirectorCore()
+
+        fun highMotionMs(style: DirectorStyle): Long {
+            val plan = director.generateEditPlan(
+                videos = videos,
+                beatTimestamps = beats,
+                targetDurationSec = 45,
+                audioEnergyBuckets = energy,
+                effectiveBpm = 140,
+                directorStyle = style
+            )
+            return plan.filter { cut ->
+                cut.videoIndex == 1 || (cut.videoIndex == 0 && cut.startTimeMs >= 12_500L && cut.endTimeMs <= 27_500L)
+            }.sumOf { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() }
+        }
+
+        val adrenalineHighMs = highMotionMs(DirectorStyle.ADRENALINE)
+        val balancedHighMs = highMotionMs(DirectorStyle.BALANCED)
+        assertTrue(
+            "Adrenalina (${adrenalineHighMs}ms) deve dedicare più tempo alle scene ad alto movimento rispetto a Bilanciato (${balancedHighMs}ms)",
+            adrenalineHighMs > balancedHighMs
+        )
+    }
+
+    @Test
+    fun balancedMode_prefersAliveBikeOverDeadStaticClipInCalmSections() {
+        val deadStatic = SharedVideoMetadata(
+            id = "dead_wall",
+            durationMs = 8_000L,
+            motionScore = 0.005f,
+            motionTimeline = listOf(MotionTimelineSample(2000L, 0.005f), MotionTimelineSample(5000L, 0.004f))
+        )
+        val bikeAlive = SharedVideoMetadata(
+            id = "bike_alive",
+            durationMs = 8_000L,
+            motionScore = 0.16f,
+            motionTimeline = listOf(MotionTimelineSample(2000L, 0.15f), MotionTimelineSample(5000L, 0.17f))
+        )
+        val fastSki = SharedVideoMetadata(
+            id = "fast_ski",
+            durationMs = 10_000L,
+            motionScore = 0.88f,
+            actionPeaks = listOf(3500L, 7000L),
+            motionTimeline = listOf(MotionTimelineSample(3000L, 0.88f), MotionTimelineSample(7000L, 0.88f))
+        )
+
+        val beats = OnsetAudioAnalyzerCore.generateRegularBeats(140.0, 30_000L)
+        val energy = FloatArray(60) { 0.82f }
+        val plan = AiDirectorCore().generateEditPlan(
+            videos = listOf(deadStatic, bikeAlive, fastSki),
+            beatTimestamps = beats,
+            targetDurationSec = 30,
+            audioEnergyBuckets = energy,
+            effectiveBpm = 140,
+            directorStyle = DirectorStyle.BALANCED
+        )
+
+        val calmCuts = plan.filter { it.section == "INTRO" || it.section == "BREAKDOWN" }
+        assertTrue("Devono esserci tagli calmi", calmCuts.isNotEmpty())
+        val bikeCalmCount = calmCuts.count { it.videoIndex == 1 }
+        val deadCalmCount = calmCuts.count { it.videoIndex == 0 }
+        assertTrue(
+            "Le sezioni calme devono preferire la Bike viva ($bikeCalmCount) rispetto alla clip morta ($deadCalmCount)",
+            bikeCalmCount > deadCalmCount
+        )
+    }
+
+    @Test
+    fun motionSadCore_timelineDistinguishesCalmAndDynamicSegments() {
+        val w = MotionSadCore.FRAME_WIDTH
+        val h = MotionSadCore.FRAME_HEIGHT
+        val f0 = IntArray(w * h) { 0xFF202020.toInt() }
+        val f1 = IntArray(w * h) { 0xFF202020.toInt() }
+        val f2 = IntArray(w * h) { 0xFF202020.toInt() }
+
+        // f0 -> f1: micro-oscillazione calma
+        for (y in 24 until 36) {
+            for (x in 24 until 36) {
+                f1[y * w + x] = 0xFF343434.toInt()
+            }
+        }
+        // f1 -> f2: movimento esplosivo su buona parte dei blocchi attivi
+        for (y in 12 until 52) {
+            for (x in 16 until 48) {
+                f2[y * w + x] = 0xFFD0D0D0.toInt()
+            }
+        }
+
+        val timeline = MotionSadCore.computeTimelineFromArgb(
+            argbFrames = listOf(f0, f1, f2),
+            timestampsMs = listOf(2000L, 4000L, 6000L)
+        )
+        assertTrue("Devono esserci 2 campioni timeline", timeline.size == 2)
+        assertTrue("Il tratto calmo (${timeline[0].score}) deve avere score inferiore al tratto esplosivo (${timeline[1].score})", timeline[0].score < timeline[1].score)
+        assertTrue("Il tratto esplosivo deve avere score > 0.50f (era ${timeline[1].score})", timeline[1].score > 0.50f)
+    }
+}

@@ -2,6 +2,11 @@ package com.example.crossreel
 
 import kotlin.math.abs
 
+data class MotionTimelineSample(
+    val timeMs: Long,
+    val score: Float
+)
+
 /**
  * Calcolo puro della Sum of Absolute Differences (SAD) basato su Active-Block (90° percentile / top 25%)
  * su frame 64x64 divisi in 64 blocchi 8x8. Ignora lo sfondo statico (es. riprese da treppiede).
@@ -28,86 +33,121 @@ object MotionSadCore {
         val blockDiffs = DoubleArray(TOTAL_BLOCKS)
 
         for (i in 0 until rgbFrames.size - 1) {
-            val f1 = rgbFrames[i]
-            val f2 = rgbFrames[i + 1]
-            if (f1.size < FRAME_RGB_BYTES || f2.size < FRAME_RGB_BYTES) continue
-
-            blockDiffs.fill(0.0)
-            for (y in 0 until FRAME_HEIGHT) {
-                val by = y / BLOCK_SIZE
-                val rowOffset = y * FRAME_WIDTH
-                for (x in 0 until FRAME_WIDTH) {
-                    val bx = x / BLOCK_SIZE
-                    val p = (rowOffset + x) * 3
-                    val d = abs((f1[p].toInt() and 0xFF) - (f2[p].toInt() and 0xFF)) +
-                        abs((f1[p + 1].toInt() and 0xFF) - (f2[p + 1].toInt() and 0xFF)) +
-                        abs((f1[p + 2].toInt() and 0xFF) - (f2[p + 2].toInt() and 0xFF))
-                    blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
-                }
-            }
-
-            for (b in 0 until TOTAL_BLOCKS) {
-                blockDiffs[b] /= (PIXELS_PER_BLOCK * 3.0)
-            }
-            blockDiffs.sort()
-
-            var topSum = 0.0
-            for (b in (TOTAL_BLOCKS - TOP_ACTIVE_BLOCKS) until TOTAL_BLOCKS) {
-                topSum += blockDiffs[b]
-            }
-            pairSum += (topSum / TOP_ACTIVE_BLOCKS)
+            val activeMean = computePairActiveMeanRgb24(rgbFrames[i], rgbFrames[i + 1], blockDiffs) ?: continue
+            pairSum += activeMean
             validPairs++
         }
 
         if (validPairs == 0) return 0f
-        val activeMean = pairSum / validPairs
-        return ((activeMean - 5.0) / 43.0).toFloat().coerceIn(0f, 1f)
+        return normalizeActiveMean(pairSum / validPairs)
     }
 
     fun computeActiveBlockScoreFromArgb(argbFrames: List<IntArray>): Float {
         if (argbFrames.size < 2) return 0f
 
-        val pixelCount = FRAME_WIDTH * FRAME_HEIGHT
         var pairSum = 0.0
         var validPairs = 0
         val blockDiffs = DoubleArray(TOTAL_BLOCKS)
 
         for (i in 0 until argbFrames.size - 1) {
-            val f1 = argbFrames[i]
-            val f2 = argbFrames[i + 1]
-            if (f1.size < pixelCount || f2.size < pixelCount) continue
-
-            blockDiffs.fill(0.0)
-            for (y in 0 until FRAME_HEIGHT) {
-                val by = y / BLOCK_SIZE
-                val rowOffset = y * FRAME_WIDTH
-                for (x in 0 until FRAME_WIDTH) {
-                    val bx = x / BLOCK_SIZE
-                    val idx = rowOffset + x
-                    val c1 = f1[idx]
-                    val c2 = f2[idx]
-                    val d = abs(((c1 ushr 16) and 0xFF) - ((c2 ushr 16) and 0xFF)) +
-                        abs(((c1 ushr 8) and 0xFF) - ((c2 ushr 8) and 0xFF)) +
-                        abs((c1 and 0xFF) - (c2 and 0xFF))
-                    blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
-                }
-            }
-
-            for (b in 0 until TOTAL_BLOCKS) {
-                blockDiffs[b] /= (PIXELS_PER_BLOCK * 3.0)
-            }
-            blockDiffs.sort()
-
-            var topSum = 0.0
-            for (b in (TOTAL_BLOCKS - TOP_ACTIVE_BLOCKS) until TOTAL_BLOCKS) {
-                topSum += blockDiffs[b]
-            }
-            pairSum += (topSum / TOP_ACTIVE_BLOCKS)
+            val activeMean = computePairActiveMeanArgb(argbFrames[i], argbFrames[i + 1], blockDiffs) ?: continue
+            pairSum += activeMean
             validPairs++
         }
 
         if (validPairs == 0) return 0f
-        val activeMean = pairSum / validPairs
-        return ((activeMean - 5.0) / 43.0).toFloat().coerceIn(0f, 1f)
+        return normalizeActiveMean(pairSum / validPairs)
     }
+
+    fun computeTimelineFromRgb24(
+        rgbFrames: List<ByteArray>,
+        timestampsMs: List<Long>
+    ): List<MotionTimelineSample> {
+        if (rgbFrames.size < 2 || timestampsMs.size < rgbFrames.size) return emptyList()
+        val samples = ArrayList<MotionTimelineSample>(rgbFrames.size - 1)
+        val blockDiffs = DoubleArray(TOTAL_BLOCKS)
+        for (i in 0 until rgbFrames.size - 1) {
+            val activeMean = computePairActiveMeanRgb24(rgbFrames[i], rgbFrames[i + 1], blockDiffs) ?: continue
+            val midTimeMs = (timestampsMs[i] + timestampsMs[i + 1]) / 2L
+            samples.add(MotionTimelineSample(timeMs = midTimeMs, score = normalizeActiveMean(activeMean)))
+        }
+        return samples
+    }
+
+    fun computeTimelineFromArgb(
+        argbFrames: List<IntArray>,
+        timestampsMs: List<Long>
+    ): List<MotionTimelineSample> {
+        if (argbFrames.size < 2 || timestampsMs.size < argbFrames.size) return emptyList()
+        val samples = ArrayList<MotionTimelineSample>(argbFrames.size - 1)
+        val blockDiffs = DoubleArray(TOTAL_BLOCKS)
+        for (i in 0 until argbFrames.size - 1) {
+            val activeMean = computePairActiveMeanArgb(argbFrames[i], argbFrames[i + 1], blockDiffs) ?: continue
+            val midTimeMs = (timestampsMs[i] + timestampsMs[i + 1]) / 2L
+            samples.add(MotionTimelineSample(timeMs = midTimeMs, score = normalizeActiveMean(activeMean)))
+        }
+        return samples
+    }
+
+    private fun computePairActiveMeanRgb24(
+        f1: ByteArray,
+        f2: ByteArray,
+        blockDiffs: DoubleArray
+    ): Double? {
+        if (f1.size < FRAME_RGB_BYTES || f2.size < FRAME_RGB_BYTES) return null
+        blockDiffs.fill(0.0)
+        for (y in 0 until FRAME_HEIGHT) {
+            val by = y / BLOCK_SIZE
+            val rowOffset = y * FRAME_WIDTH
+            for (x in 0 until FRAME_WIDTH) {
+                val bx = x / BLOCK_SIZE
+                val p = (rowOffset + x) * 3
+                val d = abs((f1[p].toInt() and 0xFF) - (f2[p].toInt() and 0xFF)) +
+                    abs((f1[p + 1].toInt() and 0xFF) - (f2[p + 1].toInt() and 0xFF)) +
+                    abs((f1[p + 2].toInt() and 0xFF) - (f2[p + 2].toInt() and 0xFF))
+                blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
+            }
+        }
+        return averageTopActiveBlocks(blockDiffs)
+    }
+
+    private fun computePairActiveMeanArgb(
+        f1: IntArray,
+        f2: IntArray,
+        blockDiffs: DoubleArray
+    ): Double? {
+        val pixelCount = FRAME_WIDTH * FRAME_HEIGHT
+        if (f1.size < pixelCount || f2.size < pixelCount) return null
+        blockDiffs.fill(0.0)
+        for (y in 0 until FRAME_HEIGHT) {
+            val by = y / BLOCK_SIZE
+            val rowOffset = y * FRAME_WIDTH
+            for (x in 0 until FRAME_WIDTH) {
+                val bx = x / BLOCK_SIZE
+                val idx = rowOffset + x
+                val c1 = f1[idx]
+                val c2 = f2[idx]
+                val d = abs(((c1 ushr 16) and 0xFF) - ((c2 ushr 16) and 0xFF)) +
+                    abs(((c1 ushr 8) and 0xFF) - ((c2 ushr 8) and 0xFF)) +
+                    abs((c1 and 0xFF) - (c2 and 0xFF))
+                blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
+            }
+        }
+        return averageTopActiveBlocks(blockDiffs)
+    }
+
+    private fun averageTopActiveBlocks(blockDiffs: DoubleArray): Double {
+        for (b in 0 until TOTAL_BLOCKS) {
+            blockDiffs[b] /= (PIXELS_PER_BLOCK * 3.0)
+        }
+        blockDiffs.sort()
+        var topSum = 0.0
+        for (b in (TOTAL_BLOCKS - TOP_ACTIVE_BLOCKS) until TOTAL_BLOCKS) {
+            topSum += blockDiffs[b]
+        }
+        return topSum / TOP_ACTIVE_BLOCKS
+    }
+
+    private fun normalizeActiveMean(activeMean: Double): Float =
+        ((activeMean - 5.0) / 43.0).toFloat().coerceIn(0f, 1f)
 }

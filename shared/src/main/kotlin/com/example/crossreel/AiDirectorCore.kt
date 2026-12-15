@@ -1,6 +1,7 @@
 package com.example.crossreel
 
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToLong
 import kotlin.random.Random
 
@@ -16,7 +17,8 @@ data class SharedVideoMetadata(
     val id: String,
     val durationMs: Long,
     val motionScore: Float = 0f,
-    val actionPeaks: List<Long> = emptyList()
+    val actionPeaks: List<Long> = emptyList(),
+    val motionTimeline: List<MotionTimelineSample> = emptyList()
 )
 
 class AiDirectorCore {
@@ -25,6 +27,18 @@ class AiDirectorCore {
         private const val BIN_SIZE_MS = 100L
         private const val MIN_CUT_TIMELINE_MS = 380L
         private const val MIN_SOURCE_SPAN_MS = 260L
+
+        private const val LONG_CLIP_THRESHOLD_MS = 12_000L
+        private const val TARGET_VIRTUAL_SCENE_MS = 9_000L
+        private const val MIN_VIRTUAL_SCENE_MS = 5_500L
+        private const val MAX_VIRTUAL_SCENE_MS = 11_500L
+
+        private const val DEAD_MOTION_THRESHOLD = 0.025f
+        private const val CALM_ALIVE_MAX_SCORE = 0.40f
+        private const val REGIME_JUMP_THRESHOLD = 0.14f
+
+        private const val MIN_CALM_CUT_TIMELINE_MS = 1550L
+        private const val MAX_CALM_CUT_TIMELINE_MS = 2550L
 
         fun computeUsableBounds(durationMs: Long): LongRange {
             if (durationMs <= 0L) return 0L..0L
@@ -65,13 +79,190 @@ class AiDirectorCore {
         CLIMAX(0.75f, 1.00f)
     }
 
+    private data class VirtualScene(
+        val sceneIdx: Int,
+        val parentVideoIdx: Int,
+        val rangeStartMs: Long,
+        val rangeEndMs: Long,
+        val motionScore: Float,
+        val isDeadStatic: Boolean,
+        val isAliveCalm: Boolean,
+        val actionPeaks: List<Long>,
+        val timelineSamples: List<MotionTimelineSample>
+    ) {
+        val durationMs: Long get() = (rangeEndMs - rangeStartMs).coerceAtLeast(1L)
+    }
+
+    private fun buildVirtualScenes(videos: List<SharedVideoMetadata>): List<VirtualScene> {
+        val scenes = ArrayList<VirtualScene>(videos.size * 2)
+
+        for (parentIdx in videos.indices) {
+            val video = videos[parentIdx]
+            val bounds = computeUsableBounds(video.durationMs)
+            val usableSpan = (bounds.last - bounds.first).coerceAtLeast(1L)
+            val sortedTimeline = video.motionTimeline.sortedBy { it.timeMs }
+
+            val subRanges: List<LongRange> = if (video.durationMs <= LONG_CLIP_THRESHOLD_MS || usableSpan < MIN_VIRTUAL_SCENE_MS * 2L) {
+                listOf(bounds)
+            } else {
+                splitLongClipIntoSubRanges(bounds, sortedTimeline)
+            }
+
+            for (range in subRanges) {
+                val rStart = range.first
+                val rEnd = range.last.coerceAtLeast(rStart + 1L)
+                val samplesInScene = sortedTimeline.filter { it.timeMs in rStart..rEnd }
+                val localScore = computeLocalMotionScore(
+                    samplesInScene = samplesInScene,
+                    fullTimeline = sortedTimeline,
+                    centerMs = (rStart + rEnd) / 2L,
+                    fallbackScore = video.motionScore
+                )
+                val localPeaks = if (localScore < 0.32f) {
+                    emptyList()
+                } else {
+                    video.actionPeaks.filter { it in (rStart + 150L)..(rEnd - 150L) }
+                }
+
+                scenes.add(
+                    VirtualScene(
+                        sceneIdx = scenes.size,
+                        parentVideoIdx = parentIdx,
+                        rangeStartMs = rStart,
+                        rangeEndMs = rEnd,
+                        motionScore = localScore,
+                        isDeadStatic = localScore < DEAD_MOTION_THRESHOLD,
+                        isAliveCalm = localScore in DEAD_MOTION_THRESHOLD..CALM_ALIVE_MAX_SCORE,
+                        actionPeaks = localPeaks,
+                        timelineSamples = samplesInScene.ifEmpty { sortedTimeline }
+                    )
+                )
+            }
+        }
+
+        return scenes
+    }
+
+    private fun splitLongClipIntoSubRanges(
+        bounds: LongRange,
+        timeline: List<MotionTimelineSample>
+    ): List<LongRange> {
+        val totalSpan = bounds.last - bounds.first
+        if (timeline.size < 3) {
+            val parts = ((totalSpan + TARGET_VIRTUAL_SCENE_MS / 2L) / TARGET_VIRTUAL_SCENE_MS).toInt().coerceAtLeast(2)
+            return splitUniformly(bounds.first, bounds.last, parts)
+        }
+
+        val ranges = mutableListOf<LongRange>()
+        var cur = bounds.first
+
+        while (bounds.last - cur > MAX_VIRTUAL_SCENE_MS) {
+            val winStart = cur + MIN_VIRTUAL_SCENE_MS
+            val winEnd = minOf(cur + MAX_VIRTUAL_SCENE_MS, bounds.last - MIN_VIRTUAL_SCENE_MS)
+            var bestCut = -1L
+            var bestJump = 0f
+
+            if (winEnd >= winStart) {
+                for (i in 1 until timeline.size) {
+                    val boundaryMs = (timeline[i - 1].timeMs + timeline[i].timeMs) / 2L
+                    if (boundaryMs in winStart..winEnd) {
+                        val leftStart = (i - 2).coerceAtLeast(0)
+                        val rightEnd = (i + 1).coerceAtMost(timeline.lastIndex)
+                        var leftSum = 0f
+                        var leftCount = 0
+                        for (j in leftStart until i) {
+                            leftSum += timeline[j].score
+                            leftCount++
+                        }
+                        var rightSum = 0f
+                        var rightCount = 0
+                        for (j in i..rightEnd) {
+                            rightSum += timeline[j].score
+                            rightCount++
+                        }
+                        val leftMean = if (leftCount > 0) leftSum / leftCount else 0f
+                        val rightMean = if (rightCount > 0) rightSum / rightCount else 0f
+                        val jump = abs(leftMean - rightMean)
+                        if (jump > bestJump) {
+                            bestJump = jump
+                            bestCut = boundaryMs
+                        }
+                    }
+                }
+            }
+
+            val nextCut = if (bestCut > cur && bestJump >= REGIME_JUMP_THRESHOLD) {
+                bestCut
+            } else {
+                val remainingSpan = bounds.last - cur
+                val remainingParts = ceil(remainingSpan.toDouble() / TARGET_VIRTUAL_SCENE_MS.toDouble()).toInt().coerceAtLeast(2)
+                (cur + remainingSpan / remainingParts).coerceIn(cur + MIN_VIRTUAL_SCENE_MS, bounds.last - MIN_VIRTUAL_SCENE_MS)
+            }
+
+            ranges.add(cur..nextCut)
+            cur = nextCut
+        }
+
+        if (bounds.last > cur) {
+            ranges.add(cur..bounds.last)
+        }
+        return ranges.ifEmpty { listOf(bounds) }
+    }
+
+    private fun splitUniformly(startMs: Long, endMs: Long, parts: Int): List<LongRange> {
+        val safeParts = parts.coerceAtLeast(1)
+        val span = (endMs - startMs).coerceAtLeast(1L)
+        val result = ArrayList<LongRange>(safeParts)
+        for (i in 0 until safeParts) {
+            val s = startMs + (span * i) / safeParts
+            val e = if (i == safeParts - 1) endMs else startMs + (span * (i + 1)) / safeParts
+            result.add(s..e)
+        }
+        return result
+    }
+
+    private fun computeLocalMotionScore(
+        samplesInScene: List<MotionTimelineSample>,
+        fullTimeline: List<MotionTimelineSample>,
+        centerMs: Long,
+        fallbackScore: Float
+    ): Float {
+        if (samplesInScene.isNotEmpty()) {
+            var sum = 0f
+            for (s in samplesInScene) sum += s.score
+            return (sum / samplesInScene.size).coerceIn(0f, 1f)
+        }
+        if (fullTimeline.isNotEmpty()) {
+            return fullTimeline.minBy { abs(it.timeMs - centerMs) }.score.coerceIn(0f, 1f)
+        }
+        return fallbackScore.coerceIn(0f, 1f)
+    }
+
+    private fun computeMedianEnergy(buckets: FloatArray): Float {
+        if (buckets.isEmpty()) return 0.80f
+        val sorted = buckets.copyOf()
+        sorted.sort()
+        return sorted[sorted.size / 2]
+    }
+
     private fun resolveDynamicSection(
         currentTimelineMs: Long,
         targetMs: Long,
+        targetDurationSec: Int,
         cutCounter: Int,
-        audioEnergyBuckets: FloatArray
+        audioEnergyBuckets: FloatArray,
+        medianAudioEnergy: Float,
+        directorStyle: DirectorStyle,
+        hasCalmScenes: Boolean,
+        calmSceneCount: Int,
+        hasEmittedCalmCut: Boolean,
+        msSinceLastCalmCut: Long,
+        consecutiveCalmCuts: Int
     ): MusicSection {
         val progress = if (targetMs > 0L) (currentTimelineMs.toFloat() / targetMs.toFloat()).coerceIn(0f, 1f) else 0f
+        val remainingTimelineMs = targetMs - currentTimelineMs
+
+        // Hook iniziale sempre incisivo sul primo taglio
         if (cutCounter == 0) return MusicSection.DROP
         if (progress >= 0.78f) return MusicSection.CLIMAX
 
@@ -80,6 +271,37 @@ class AiDirectorCore {
             audioEnergyBuckets[bucketIdx.coerceIn(0, audioEnergyBuckets.lastIndex)]
         } else {
             0.80f
+        }
+
+        if (directorStyle == DirectorStyle.ADRENALINE) {
+            return when {
+                energy < 0.40f -> MusicSection.BREAKDOWN
+                energy >= 0.68f -> MusicSection.DROP
+                else -> MusicSection.BUILDUP
+            }
+        }
+
+        // Modalità BALANCED: Wave Pacing con finestre INTRO e BREAKDOWN per valorizzare scene calme/ritmiche
+        if (hasCalmScenes && remainingTimelineMs >= 2200L) {
+            // Breve finestra INTRO subito dopo l'hook nei reel >= 20s
+            if (targetDurationSec >= 20 && !hasEmittedCalmCut && currentTimelineMs in 1800L..4800L) {
+                return MusicSection.INTRO
+            }
+
+            val calmCadenceMs = when {
+                targetDurationSec >= 40 -> 9_000L
+                targetDurationSec >= 25 -> 8_000L
+                else -> 6_800L
+            }
+            val maxCalmStreak = if (targetDurationSec >= 35 && calmSceneCount >= 2) 2 else 1
+            val relativeDip = energy <= (medianAudioEnergy - 0.10f).coerceAtLeast(0.52f)
+
+            if (consecutiveCalmCuts == 0 && (msSinceLastCalmCut >= calmCadenceMs || (msSinceLastCalmCut >= 4_500L && relativeDip))) {
+                return MusicSection.BREAKDOWN
+            }
+            if (consecutiveCalmCuts in 1 until maxCalmStreak && relativeDip && energy < 0.62f) {
+                return MusicSection.BREAKDOWN
+            }
         }
 
         return when {
@@ -132,7 +354,8 @@ class AiDirectorCore {
         beatTimestamps: List<Long>,
         targetDurationSec: Int,
         audioEnergyBuckets: FloatArray = FloatArray(0),
-        @Suppress("UNUSED_PARAMETER") effectiveBpm: Int = 136
+        @Suppress("UNUSED_PARAMETER") effectiveBpm: Int = 136,
+        directorStyle: DirectorStyle = DirectorStyle.BALANCED
     ): List<EditClipPlan> {
         val plan = mutableListOf<EditClipPlan>()
         var currentTimelineMs = 0L
@@ -141,40 +364,45 @@ class AiDirectorCore {
 
         if (videos.isEmpty() || beatTimestamps.isEmpty() || targetMs <= 0L) return emptyList()
 
-        val n = videos.size
+        val scenes = buildVirtualScenes(videos)
+        if (scenes.isEmpty()) return emptyList()
+
+        val sceneCount = scenes.size
         val isLongReel = targetDurationSec > 30
 
-        val usableBounds = Array(n) { idx -> computeUsableBounds(videos[idx].durationMs) }
-        val usableDurationsMs = LongArray(n) { idx ->
-            (usableBounds[idx].last - usableBounds[idx].first).coerceAtLeast(1L)
-        }
-        val usageBins = Array(n) { idx ->
+        val usageBins = Array(videos.size) { idx ->
             val binCount = maxOf(1, ((videos[idx].durationMs + BIN_SIZE_MS - 1L) / BIN_SIZE_MS).toInt())
             IntArray(binCount) { 0 }
         }
-        val lastSegmentStartMs = LongArray(n) { -1L }
+        val lastSceneStartMs = LongArray(sceneCount) { -1L }
 
-        val totalUsableMs = usableDurationsMs.sum()
+        val totalUsableMs = scenes.sumOf { it.durationMs }
         val coverageRatio = totalUsableMs.toFloat() / targetMs.toFloat()
         val isScarceFootage = coverageRatio < 1.10f
         val isVeryScarceFootage = coverageRatio < 0.70f
 
-        val motionRank = computeNormalizedMotionScores(videos)
+        val sceneMotionRank = computeNormalizedMotionScores(scenes)
+        val calmSceneCount = scenes.indices.count { idx ->
+            !scenes[idx].isDeadStatic && (scenes[idx].isAliveCalm || sceneMotionRank[idx] <= 0.42f)
+        }
+        val hasCalmScenes = sceneCount >= 2 && calmSceneCount > 0
+        val hasNonDeadScenes = scenes.any { !it.isDeadStatic }
+        val medianAudioEnergy = computeMedianEnergy(audioEnergyBuckets)
 
         val fullCooldownSize = when {
-            n <= 1 -> 0
-            n == 2 -> 1
-            n == 3 -> 2
-            n == 4 -> 2
-            else -> minOf(n - 2, maxOf(3, (n * 2) / 3))
+            sceneCount <= 1 -> 0
+            sceneCount == 2 -> 1
+            sceneCount == 3 -> 2
+            sceneCount == 4 -> 2
+            else -> minOf(sceneCount - 2, maxOf(3, (sceneCount * 2) / 3))
         }
-        val recentCooldownQueue = ArrayDeque<Int>()
+        val recentSceneCooldownQueue = ArrayDeque<Int>()
 
-        fun getFreshUnseenMs(videoIdx: Int): Long {
-            val bounds = usableBounds[videoIdx]
-            val bins = usageBins[videoIdx]
-            val bStart = (bounds.first / BIN_SIZE_MS).toInt().coerceIn(0, bins.lastIndex)
-            val bEnd = ((bounds.last - 1L).coerceAtLeast(0L) / BIN_SIZE_MS).toInt().coerceIn(bStart, bins.lastIndex)
+        fun getFreshUnseenMs(sceneIdx: Int): Long {
+            val scene = scenes[sceneIdx]
+            val bins = usageBins[scene.parentVideoIdx]
+            val bStart = (scene.rangeStartMs / BIN_SIZE_MS).toInt().coerceIn(0, bins.lastIndex)
+            val bEnd = ((scene.rangeEndMs - 1L).coerceAtLeast(scene.rangeStartMs) / BIN_SIZE_MS).toInt().coerceIn(bStart, bins.lastIndex)
             var unseenBins = 0
             for (b in bStart..bEnd) {
                 if (bins[b] == 0) unseenBins++
@@ -182,11 +410,11 @@ class AiDirectorCore {
             return unseenBins * BIN_SIZE_MS
         }
 
-        fun getAverageUtilization(videoIdx: Int): Float {
-            val bounds = usableBounds[videoIdx]
-            val bins = usageBins[videoIdx]
-            val bStart = (bounds.first / BIN_SIZE_MS).toInt().coerceIn(0, bins.lastIndex)
-            val bEnd = ((bounds.last - 1L).coerceAtLeast(0L) / BIN_SIZE_MS).toInt().coerceIn(bStart, bins.lastIndex)
+        fun getAverageUtilization(sceneIdx: Int): Float {
+            val scene = scenes[sceneIdx]
+            val bins = usageBins[scene.parentVideoIdx]
+            val bStart = (scene.rangeStartMs / BIN_SIZE_MS).toInt().coerceIn(0, bins.lastIndex)
+            val bEnd = ((scene.rangeEndMs - 1L).coerceAtLeast(scene.rangeStartMs) / BIN_SIZE_MS).toInt().coerceIn(bStart, bins.lastIndex)
             val count = (bEnd - bStart + 1).coerceAtLeast(1)
             var sum = 0
             for (b in bStart..bEnd) {
@@ -195,18 +423,18 @@ class AiDirectorCore {
             return sum.toFloat() / count.toFloat()
         }
 
-        fun markSegmentUsed(videoIdx: Int, startMs: Long, endMs: Long) {
-            val bins = usageBins[videoIdx]
+        fun markSegmentUsed(parentVideoIdx: Int, sceneIdx: Int, startMs: Long, endMs: Long) {
+            val bins = usageBins[parentVideoIdx]
             val bStart = (startMs / BIN_SIZE_MS).toInt().coerceIn(0, bins.lastIndex)
             val bEnd = ((endMs - 1L).coerceAtLeast(startMs) / BIN_SIZE_MS).toInt().coerceIn(bStart, bins.lastIndex)
             for (b in bStart..bEnd) {
                 bins[b]++
             }
-            lastSegmentStartMs[videoIdx] = startMs
+            lastSceneStartMs[sceneIdx] = startMs
         }
 
-        fun getWindowUsageStats(videoIdx: Int, startMs: Long, endMs: Long): Float {
-            val bins = usageBins[videoIdx]
+        fun getWindowUsageStats(parentVideoIdx: Int, startMs: Long, endMs: Long): Float {
+            val bins = usageBins[parentVideoIdx]
             val bStart = (startMs / BIN_SIZE_MS).toInt().coerceIn(0, bins.lastIndex)
             val bEnd = ((endMs - 1L).coerceAtLeast(startMs) / BIN_SIZE_MS).toInt().coerceIn(bStart, bins.lastIndex)
             val count = (bEnd - bStart + 1).coerceAtLeast(1)
@@ -219,6 +447,11 @@ class AiDirectorCore {
 
         var beatIdx = 0
         var cutCounter = 0
+        var lastParentVideoIdx = -1
+        var hasEmittedCalmCut = false
+        var msSinceLastCalmCut = 0L
+        var consecutiveCalmCuts = 0
+
         val sectionRhythmIdx = mutableMapOf<MusicSection, Int>()
         var currentSection: MusicSection? = null
         var enteredFinalBurst = false
@@ -229,7 +462,20 @@ class AiDirectorCore {
             }
 
             val remainingTimelineMs = targetMs - currentTimelineMs
-            val section = resolveDynamicSection(currentTimelineMs, targetMs, cutCounter, audioEnergyBuckets)
+            val section = resolveDynamicSection(
+                currentTimelineMs = currentTimelineMs,
+                targetMs = targetMs,
+                targetDurationSec = targetDurationSec,
+                cutCounter = cutCounter,
+                audioEnergyBuckets = audioEnergyBuckets,
+                medianAudioEnergy = medianAudioEnergy,
+                directorStyle = directorStyle,
+                hasCalmScenes = hasCalmScenes,
+                calmSceneCount = calmSceneCount,
+                hasEmittedCalmCut = hasEmittedCalmCut,
+                msSinceLastCalmCut = msSinceLastCalmCut,
+                consecutiveCalmCuts = consecutiveCalmCuts
+            )
 
             val inFinalBurst = isLongReel &&
                 section == MusicSection.CLIMAX &&
@@ -241,8 +487,10 @@ class AiDirectorCore {
                 sectionRhythmIdx[section] = 0
             }
 
+            val isCalmSection = section == MusicSection.INTRO || section == MusicSection.BREAKDOWN
             var clipDuration: Long
             var nextBeatIdx: Int
+
             if (remainingTimelineMs <= 1800L) {
                 nextBeatIdx = totalBeats - 1
                 clipDuration = remainingTimelineMs
@@ -260,6 +508,25 @@ class AiDirectorCore {
                     clipDuration = beatTimestamps[nextBeatIdx] - currentTimelineMs
                 }
 
+                // In modalità Bilanciato, gli intermezzi calmi durano un filo più a lungo (~1.55s - 2.55s)
+                if (directorStyle == DirectorStyle.BALANCED && isCalmSection && remainingTimelineMs > 2000L) {
+                    while (clipDuration < MIN_CALM_CUT_TIMELINE_MS && nextBeatIdx < totalBeats - 1) {
+                        val candidateNext = beatTimestamps[nextBeatIdx + 1] - currentTimelineMs
+                        if (candidateNext > MAX_CALM_CUT_TIMELINE_MS && clipDuration >= MIN_CUT_TIMELINE_MS) {
+                            break
+                        }
+                        nextBeatIdx++
+                        clipDuration = candidateNext
+                    }
+                    if (clipDuration > MAX_CALM_CUT_TIMELINE_MS && nextBeatIdx > beatIdx) {
+                        val prevDuration = beatTimestamps[nextBeatIdx - 1] - currentTimelineMs
+                        if (prevDuration >= MIN_CALM_CUT_TIMELINE_MS) {
+                            nextBeatIdx--
+                            clipDuration = prevDuration
+                        }
+                    }
+                }
+
                 if (clipDuration <= 0L || currentTimelineMs + clipDuration > targetMs) {
                     clipDuration = remainingTimelineMs
                 }
@@ -268,29 +535,33 @@ class AiDirectorCore {
             if (clipDuration <= 0L) break
 
             val isHighEnergy = section == MusicSection.DROP || section == MusicSection.CLIMAX
-
             val minFreshThresholdMs = maxOf(650L, (clipDuration * 0.60f).toLong())
-            val realVideoIdx = selectNextVideoIndex(
-                videoCount = n,
+
+            val selectedSceneIdx = selectNextSceneIndex(
+                scenes = scenes,
                 section = section,
+                directorStyle = directorStyle,
                 isHighEnergy = isHighEnergy,
+                hasNonDeadScenes = hasNonDeadScenes,
                 minFreshThresholdMs = minFreshThresholdMs,
-                recentCooldownQueue = recentCooldownQueue,
-                motionRank = motionRank,
-                usableDurationsMs = usableDurationsMs,
+                lastParentVideoIdx = lastParentVideoIdx,
+                recentSceneCooldownQueue = recentSceneCooldownQueue,
+                sceneMotionRank = sceneMotionRank,
                 getFreshUnseenMs = ::getFreshUnseenMs,
                 getAverageUtilization = ::getAverageUtilization
             )
 
-            val video = videos[realVideoIdx]
-            val maxDuration = video.durationMs
-            val videoFreshMs = getFreshUnseenMs(realVideoIdx)
+            val scene = scenes[selectedSceneIdx]
+            val parentIdx = scene.parentVideoIdx
+            val parentDuration = videos[parentIdx].durationMs
+            val sceneFreshMs = getFreshUnseenMs(selectedSceneIdx)
 
-            if (!isScarceFootage && isHighEnergy && !inFinalBurst && (totalBeats - beatIdx > 4) && Random.nextFloat() < 0.35f) {
-                val freshPeaksForRamp = video.actionPeaks.filter { peak ->
-                    val checkStart = (peak - 900L).coerceAtLeast(0L)
-                    val checkEnd = (peak + 900L).coerceAtMost(maxDuration)
-                    getWindowUsageStats(realVideoIdx, checkStart, checkEnd) < 0.25f
+            // Speed-Ramp solo su scene ad alta energia e movimento effettivo
+            if (!isScarceFootage && isHighEnergy && !inFinalBurst && scene.motionScore >= 0.35f && (totalBeats - beatIdx > 4) && Random.nextFloat() < 0.35f) {
+                val freshPeaksForRamp = scene.actionPeaks.filter { peak ->
+                    val checkStart = (peak - 900L).coerceAtLeast(scene.rangeStartMs)
+                    val checkEnd = (peak + 900L).coerceAtMost(scene.rangeEndMs)
+                    getWindowUsageStats(parentIdx, checkStart, checkEnd) < 0.25f
                 }
                 if (freshPeaksForRamp.isNotEmpty()) {
                     val peakMs = freshPeaksForRamp.random()
@@ -299,29 +570,32 @@ class AiDirectorCore {
                     if (currentTimelineMs + rampClipDuration > targetMs) {
                         rampClipDuration = targetMs - currentTimelineMs
                     }
-                    if (rampClipDuration >= 1600L && (rampClipDuration * 1.2f).toLong() <= maxDuration) {
+                    if (rampClipDuration >= 1600L && (rampClipDuration * 1.2f).toLong() <= parentDuration) {
                         val slowTimelineMs = (rampClipDuration * 0.5f).toLong()
                         val fastTimelineMs = rampClipDuration - slowTimelineMs
                         val slowVideoMs = maxOf(MIN_SOURCE_SPAN_MS, (slowTimelineMs * 0.4f).toLong())
                         val halfFastVideoMs = maxOf(MIN_SOURCE_SPAN_MS, (fastTimelineMs * 2.0f).toLong() / 2L)
                         val totalSourceMs = halfFastVideoMs * 2L + slowVideoMs
 
-                        val rampStartMs = minOf(
-                            maxOf(0L, peakMs - (slowVideoMs / 2L) - halfFastVideoMs),
-                            maxOf(0L, maxDuration - totalSourceMs)
-                        )
+                        val boundStart = if (totalSourceMs <= scene.durationMs) scene.rangeStartMs else 0L
+                        val boundEnd = if (totalSourceMs <= scene.durationMs) scene.rangeEndMs else parentDuration
+                        val maxRampStart = (boundEnd - totalSourceMs).coerceAtLeast(boundStart)
+                        val rampStartMs = (peakMs - (slowVideoMs / 2L) - halfFastVideoMs).coerceIn(boundStart, maxRampStart)
                         val rampEndMs = rampStartMs + totalSourceMs
 
-                        if (rampEndMs <= maxDuration) {
-                            plan.add(EditClipPlan(realVideoIdx, rampStartMs, rampStartMs + halfFastVideoMs, 2.0, section.name))
-                            plan.add(EditClipPlan(realVideoIdx, rampStartMs + halfFastVideoMs, rampStartMs + halfFastVideoMs + slowVideoMs, 0.4, section.name))
-                            plan.add(EditClipPlan(realVideoIdx, rampStartMs + halfFastVideoMs + slowVideoMs, rampEndMs, 2.0, section.name))
+                        if (rampEndMs <= parentDuration) {
+                            plan.add(EditClipPlan(parentIdx, rampStartMs, rampStartMs + halfFastVideoMs, 2.0, section.name))
+                            plan.add(EditClipPlan(parentIdx, rampStartMs + halfFastVideoMs, rampStartMs + halfFastVideoMs + slowVideoMs, 0.4, section.name))
+                            plan.add(EditClipPlan(parentIdx, rampStartMs + halfFastVideoMs + slowVideoMs, rampEndMs, 2.0, section.name))
 
-                            markSegmentUsed(realVideoIdx, rampStartMs, rampEndMs)
-                            updateCooldown(recentCooldownQueue, realVideoIdx, fullCooldownSize)
+                            markSegmentUsed(parentIdx, selectedSceneIdx, rampStartMs, rampEndMs)
+                            updateCooldown(recentSceneCooldownQueue, selectedSceneIdx, fullCooldownSize)
+                            lastParentVideoIdx = parentIdx
 
                             val actualRampTimelineMs = ((halfFastVideoMs / 2.0) * 2.0 + (slowVideoMs / 0.4)).roundToLong()
                             currentTimelineMs += actualRampTimelineMs
+                            msSinceLastCalmCut += actualRampTimelineMs
+                            consecutiveCalmCuts = 0
                             cutCounter++
                             continue
                         }
@@ -336,12 +610,12 @@ class AiDirectorCore {
                 clipDurationMs = clipDuration,
                 isScarceFootage = isScarceFootage,
                 isVeryScarceFootage = isVeryScarceFootage,
-                hasActionPeaks = video.actionPeaks.isNotEmpty(),
-                videoHasFreshScenes = videoFreshMs >= minFreshThresholdMs,
+                hasActionPeaks = scene.actionPeaks.isNotEmpty(),
+                videoHasFreshScenes = sceneFreshMs >= minFreshThresholdMs,
                 cutCounter = cutCounter
             )
 
-            val maxTimelineAtSpeedMs = (maxDuration.toDouble() / chosenSpeed.toDouble()).toLong().coerceAtLeast(MIN_SOURCE_SPAN_MS)
+            val maxTimelineAtSpeedMs = (parentDuration.toDouble() / chosenSpeed.toDouble()).toLong().coerceAtLeast(MIN_SOURCE_SPAN_MS)
 
             if (clipDuration > maxTimelineAtSpeedMs) {
                 var fittedBeatIdx = nextBeatIdx
@@ -363,84 +637,127 @@ class AiDirectorCore {
 
             val sourceSpanMs = (clipDuration.toDouble() * chosenSpeed.toDouble())
                 .roundToLong()
-                .coerceIn(minOf(MIN_SOURCE_SPAN_MS, maxDuration), maxDuration)
+                .coerceIn(minOf(MIN_SOURCE_SPAN_MS, parentDuration), parentDuration)
 
-            val startMs = selectBestSegmentStart(
-                videoIdx = realVideoIdx,
-                video = video,
+            val startMs = selectBestSegmentStartInScene(
+                scene = scene,
+                parentDurationMs = parentDuration,
                 sourceSpanMs = sourceSpanMs,
-                usableRange = usableBounds[realVideoIdx],
                 isHighEnergy = isHighEnergy,
-                lastStartMs = lastSegmentStartMs[realVideoIdx],
+                lastStartMs = lastSceneStartMs[selectedSceneIdx],
                 getWindowUsageStats = ::getWindowUsageStats
             )
-            val actualStartMs = startMs.coerceIn(0L, (maxDuration - sourceSpanMs).coerceAtLeast(0L))
-            val actualEndMs = (actualStartMs + sourceSpanMs).coerceAtMost(maxDuration)
+            val actualStartMs = startMs.coerceIn(0L, (parentDuration - sourceSpanMs).coerceAtLeast(0L))
+            val actualEndMs = (actualStartMs + sourceSpanMs).coerceAtMost(parentDuration)
 
-            plan.add(EditClipPlan(realVideoIdx, actualStartMs, actualEndMs, chosenSpeed.toDouble(), section.name))
-            markSegmentUsed(realVideoIdx, actualStartMs, actualEndMs)
-            updateCooldown(recentCooldownQueue, realVideoIdx, fullCooldownSize)
+            plan.add(EditClipPlan(parentIdx, actualStartMs, actualEndMs, chosenSpeed.toDouble(), section.name))
+            markSegmentUsed(parentIdx, selectedSceneIdx, actualStartMs, actualEndMs)
+            updateCooldown(recentSceneCooldownQueue, selectedSceneIdx, fullCooldownSize)
+            lastParentVideoIdx = parentIdx
 
             val actualTimelineAdvanceMs = ((actualEndMs - actualStartMs).toDouble() / chosenSpeed.toDouble())
                 .roundToLong()
                 .coerceAtLeast(1L)
             currentTimelineMs += actualTimelineAdvanceMs
+
+            if (isCalmSection) {
+                hasEmittedCalmCut = true
+                msSinceLastCalmCut = 0L
+                consecutiveCalmCuts++
+            } else {
+                msSinceLastCalmCut += actualTimelineAdvanceMs
+                consecutiveCalmCuts = 0
+            }
             cutCounter++
         }
 
         return plan
     }
 
-    private fun selectNextVideoIndex(
-        videoCount: Int,
+    private fun selectNextSceneIndex(
+        scenes: List<VirtualScene>,
         section: MusicSection,
+        directorStyle: DirectorStyle,
         isHighEnergy: Boolean,
+        hasNonDeadScenes: Boolean,
         minFreshThresholdMs: Long,
-        recentCooldownQueue: ArrayDeque<Int>,
-        motionRank: FloatArray,
-        usableDurationsMs: LongArray,
+        lastParentVideoIdx: Int,
+        recentSceneCooldownQueue: ArrayDeque<Int>,
+        sceneMotionRank: FloatArray,
         getFreshUnseenMs: (Int) -> Long,
         getAverageUtilization: (Int) -> Float
     ): Int {
-        if (videoCount <= 1) return 0
+        val sceneCount = scenes.size
+        if (sceneCount <= 1) return 0
 
-        val lastImmediate = recentCooldownQueue.lastOrNull() ?: -1
-        val cooldownSet = recentCooldownQueue.toSet()
+        val lastImmediate = recentSceneCooldownQueue.lastOrNull() ?: -1
+        val cooldownSet = recentSceneCooldownQueue.toSet()
 
-        val primaryEligible = (0 until videoCount).filter { it !in cooldownSet }
-            .ifEmpty { (0 until videoCount).filter { it != lastImmediate } }
+        val rawEligible = (0 until sceneCount).filter { it !in cooldownSet }
+            .ifEmpty { (0 until sceneCount).filter { it != lastImmediate } }
+        val primaryEligible = if (hasNonDeadScenes) {
+            rawEligible.filter { !scenes[it].isDeadStatic }
+                .ifEmpty { (0 until sceneCount).filter { it != lastImmediate && !scenes[it].isDeadStatic } }
+                .ifEmpty { rawEligible }
+        } else {
+            rawEligible
+        }
 
         val freshInPrimary = primaryEligible.filter { getFreshUnseenMs(it) >= minFreshThresholdMs }
         if (freshInPrimary.isNotEmpty()) {
             return freshInPrimary.maxBy { idx ->
-                val freshFraction = (getFreshUnseenMs(idx).toFloat() / usableDurationsMs[idx].toFloat()).coerceIn(0f, 1f)
+                val scene = scenes[idx]
+                val freshFraction = (getFreshUnseenMs(idx).toFloat() / scene.durationMs.toFloat()).coerceIn(0f, 1f)
                 val utilPenalty = getAverageUtilization(idx) * 0.30f
+                val deadPenalty = if (scene.isDeadStatic && hasNonDeadScenes) 0.55f else 0f
+                val sameParentPenalty = if (scene.parentVideoIdx == lastParentVideoIdx) 0.08f else 0f
+
                 val energyScore = when (section) {
-                    MusicSection.DROP, MusicSection.CLIMAX -> motionRank[idx] * 0.65f
-                    MusicSection.INTRO, MusicSection.BREAKDOWN -> (1f - motionRank[idx]) * 0.45f
-                    MusicSection.BUILDUP -> motionRank[idx] * 0.35f
+                    MusicSection.DROP, MusicSection.CLIMAX -> {
+                        val weight = if (directorStyle == DirectorStyle.ADRENALINE) 0.85f else 0.70f
+                        sceneMotionRank[idx] * weight
+                    }
+                    MusicSection.INTRO, MusicSection.BREAKDOWN -> {
+                        if (directorStyle == DirectorStyle.BALANCED) {
+                            val calmBonus = if (scene.isAliveCalm) 0.35f else 0f
+                            (1f - sceneMotionRank[idx]) * 0.85f + calmBonus
+                        } else {
+                            (1f - sceneMotionRank[idx]) * 0.45f
+                        }
+                    }
+                    MusicSection.BUILDUP -> sceneMotionRank[idx] * 0.35f
                 }
-                energyScore + (freshFraction * 0.40f) - utilPenalty + (Random.nextFloat() * 0.07f)
+
+                energyScore + (freshFraction * 0.35f) - utilPenalty - deadPenalty - sameParentPenalty + (Random.nextFloat() * 0.06f)
             }
         }
 
-        val freshOutsideImmediate = (0 until videoCount).filter {
+        val freshOutsideImmediate = (0 until sceneCount).filter {
             it != lastImmediate && getFreshUnseenMs(it) >= maxOf(1400L, minFreshThresholdMs)
         }
         if (freshOutsideImmediate.isNotEmpty()) {
             return freshOutsideImmediate.maxBy { idx ->
-                val cooldownAgeBonus = recentCooldownQueue.indexOf(idx).let { pos ->
-                    if (pos < 0) 0.5f else (1f - pos.toFloat() / recentCooldownQueue.size.coerceAtLeast(1)) * 0.4f
+                val scene = scenes[idx]
+                val cooldownAgeBonus = recentSceneCooldownQueue.indexOf(idx).let { pos ->
+                    if (pos < 0) 0.5f else (1f - pos.toFloat() / recentSceneCooldownQueue.size.coerceAtLeast(1)) * 0.4f
                 }
-                val freshFraction = (getFreshUnseenMs(idx).toFloat() / usableDurationsMs[idx].toFloat()).coerceIn(0f, 1f)
-                freshFraction * 0.6f + cooldownAgeBonus
+                val freshFraction = (getFreshUnseenMs(idx).toFloat() / scene.durationMs.toFloat()).coerceIn(0f, 1f)
+                val deadPenalty = if (scene.isDeadStatic && hasNonDeadScenes) 0.40f else 0f
+                val calmPreference = if (!isHighEnergy && directorStyle == DirectorStyle.BALANCED && scene.isAliveCalm) 0.25f else 0f
+                freshFraction * 0.6f + cooldownAgeBonus + calmPreference - deadPenalty
             }
         }
 
         return primaryEligible.maxBy { idx ->
+            val scene = scenes[idx]
             val utilization = getAverageUtilization(idx)
-            val tieBreaker = if (isHighEnergy) motionRank[idx] * 0.12f else (1f - motionRank[idx]) * 0.08f
-            (-utilization * 1.6f) + tieBreaker + (Random.nextFloat() * 0.06f)
+            val deadPenalty = if (scene.isDeadStatic && hasNonDeadScenes) 0.35f else 0f
+            val tieBreaker = if (isHighEnergy) {
+                sceneMotionRank[idx] * 0.14f
+            } else {
+                (1f - sceneMotionRank[idx]) * (if (directorStyle == DirectorStyle.BALANCED) 0.22f else 0.08f)
+            }
+            (-utilization * 1.6f) + tieBreaker - deadPenalty + (Random.nextFloat() * 0.06f)
         }
     }
 
@@ -480,34 +797,33 @@ class AiDirectorCore {
         return 1.0f
     }
 
-    private fun selectBestSegmentStart(
-        videoIdx: Int,
-        video: SharedVideoMetadata,
+    private fun selectBestSegmentStartInScene(
+        scene: VirtualScene,
+        parentDurationMs: Long,
         sourceSpanMs: Long,
-        usableRange: LongRange,
         isHighEnergy: Boolean,
         lastStartMs: Long,
         getWindowUsageStats: (Int, Long, Long) -> Float
     ): Long {
-        val maxDuration = video.durationMs
-        if (sourceSpanMs >= maxDuration) return 0L
+        if (sourceSpanMs >= parentDurationMs) return 0L
 
         val rangeStart: Long
         val rangeEnd: Long
-        if (usableRange.last - usableRange.first >= sourceSpanMs) {
-            rangeStart = usableRange.first
-            rangeEnd = usableRange.last
+        if (scene.durationMs >= sourceSpanMs) {
+            rangeStart = scene.rangeStartMs
+            rangeEnd = scene.rangeEndMs
         } else {
             rangeStart = 0L
-            rangeEnd = maxDuration
+            rangeEnd = parentDurationMs
         }
 
         val maxValidStart = (rangeEnd - sourceSpanMs).coerceAtLeast(rangeStart)
+        val parentIdx = scene.parentVideoIdx
 
-        if (isHighEnergy && video.actionPeaks.isNotEmpty()) {
-            val freshPeakCandidates = video.actionPeaks.mapNotNull { peak ->
+        if (isHighEnergy && scene.actionPeaks.isNotEmpty()) {
+            val freshPeakCandidates = scene.actionPeaks.mapNotNull { peak ->
                 val candidateStart = (peak - sourceSpanMs / 2L).coerceIn(rangeStart, maxValidStart)
-                val avgUsage = getWindowUsageStats(videoIdx, candidateStart, candidateStart + sourceSpanMs)
+                val avgUsage = getWindowUsageStats(parentIdx, candidateStart, candidateStart + sourceSpanMs)
                 if (avgUsage < 0.20f) Pair(candidateStart, avgUsage) else null
             }
             if (freshPeakCandidates.isNotEmpty()) {
@@ -518,9 +834,11 @@ class AiDirectorCore {
         var bestStart = rangeStart
         var bestCost = Double.MAX_VALUE
         var t = rangeStart
+        val sceneCenter = (rangeStart + maxValidStart) / 2.0
+        val halfSpan = maxOf(1.0, (maxValidStart - rangeStart) / 2.0)
 
         while (t <= maxValidStart) {
-            val avgUsage = getWindowUsageStats(videoIdx, t, t + sourceSpanMs)
+            val avgUsage = getWindowUsageStats(parentIdx, t, t + sourceSpanMs)
 
             val proximityPenalty = if (lastStartMs >= 0L) {
                 val dist = abs(t - lastStartMs)
@@ -534,10 +852,19 @@ class AiDirectorCore {
                 0.0
             }
 
-            val chronologicalBias = ((t - rangeStart).toDouble() / maxOf(1L, maxValidStart - rangeStart).toDouble()) * 12.0
-            val jitter = Random.nextDouble(0.0, 8.0)
+            // Lieve preferenza per la parte centrale della scena virtuale (evita whip-pan ai bordi)
+            val centerBias = (abs(t.toDouble() - sceneCenter) / halfSpan) * 6.0
 
-            val cost = (avgUsage * 1000.0) + proximityPenalty + chronologicalBias + jitter
+            // Valutazione attività locale nella finestra [t, t + sourceSpanMs]
+            val localActivityCost = computeWindowActivityCost(
+                samples = scene.timelineSamples,
+                winStartMs = t,
+                winEndMs = t + sourceSpanMs,
+                isHighEnergy = isHighEnergy
+            )
+
+            val jitter = Random.nextDouble(0.0, 6.0)
+            val cost = (avgUsage * 1000.0) + proximityPenalty + localActivityCost + centerBias + jitter
             if (cost < bestCost) {
                 bestCost = cost
                 bestStart = t
@@ -548,21 +875,54 @@ class AiDirectorCore {
         return bestStart
     }
 
-    private fun computeNormalizedMotionScores(videos: List<SharedVideoMetadata>): FloatArray {
-        val n = videos.size
+    private fun computeWindowActivityCost(
+        samples: List<MotionTimelineSample>,
+        winStartMs: Long,
+        winEndMs: Long,
+        isHighEnergy: Boolean
+    ): Double {
+        if (samples.isEmpty()) return 0.0
+        var sum = 0f
+        var count = 0
+        for (s in samples) {
+            if (s.timeMs in winStartMs..winEndMs) {
+                sum += s.score
+                count++
+            }
+        }
+        val localSad = if (count > 0) {
+            sum / count
+        } else {
+            val mid = (winStartMs + winEndMs) / 2L
+            samples.minBy { abs(it.timeMs - mid) }.score
+        }
+
+        return if (isHighEnergy) {
+            (1.0 - localSad.toDouble().coerceIn(0.0, 1.0)) * 90.0
+        } else {
+            when {
+                localSad < DEAD_MOTION_THRESHOLD -> 180.0
+                localSad > 0.55f -> 140.0
+                else -> 0.0
+            }
+        }
+    }
+
+    private fun computeNormalizedMotionScores(scenes: List<VirtualScene>): FloatArray {
+        val n = scenes.size
         if (n == 0) return FloatArray(0)
         if (n == 1) return floatArrayOf(1.0f)
 
-        val minScore = videos.minOf { it.motionScore }
-        val maxScore = videos.maxOf { it.motionScore }
+        val minScore = scenes.minOf { it.motionScore }
+        val maxScore = scenes.maxOf { it.motionScore }
         val span = (maxScore - minScore).coerceAtLeast(1e-5f)
 
-        val sortedIndices = videos.indices.sortedBy { videos[it].motionScore }
+        val sortedIndices = scenes.indices.sortedBy { scenes[it].motionScore }
         val rankScores = FloatArray(n)
         for (rank in sortedIndices.indices) {
             val idx = sortedIndices[rank]
             val rankNorm = rank.toFloat() / (n - 1).toFloat()
-            val valueNorm = ((videos[idx].motionScore - minScore) / span).coerceIn(0f, 1f)
+            val valueNorm = ((scenes[idx].motionScore - minScore) / span).coerceIn(0f, 1f)
             rankScores[idx] = (rankNorm * 0.65f + valueNorm * 0.35f).coerceIn(0f, 1f)
         }
         return rankScores

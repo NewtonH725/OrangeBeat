@@ -58,6 +58,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
@@ -149,6 +151,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var totalUsableSourceMs by remember { mutableLongStateOf(0L) }
     var detectedOutputFps by remember { mutableIntStateOf(VideoEditor.DEFAULT_OUTPUT_FPS) }
     var selectedDuration by remember { mutableIntStateOf(15) }
+    var selectedDirectorStyle by remember { mutableStateOf(DirectorStyle.BALANCED) }
     var selectedSoundtrack by remember { mutableStateOf("Rock") }
     var selectedColorPreset by remember { mutableStateOf(ColorPreset.NONE) }
     var selectedVfxPreset by remember { mutableStateOf(VfxPreset.NONE) }
@@ -547,6 +550,67 @@ fun MainScreen(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(20.dp))
 
         // ====================================================================
+        // SEZIONE 2B: STILE REGIA AI (BILANCIATO VS ADRENALINA)
+        // ====================================================================
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = SurfaceContainerLow,
+            border = BorderStroke(1.dp, OutlineVariantColor),
+            tonalElevation = 1.dp
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "STILE REGIA AI",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
+                        letterSpacing = 1.sp
+                    )
+
+                    Text(
+                        text = selectedDirectorStyle.badgeLabel,
+                        style = TabularNumberStyle.copy(
+                            fontSize = 11.sp,
+                            color = FlameOrange,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    DirectorStyle.entries.forEach { style ->
+                        ExpressiveFilterChip(
+                            title = style.chipLabel,
+                            isSelected = style == selectedDirectorStyle,
+                            onClick = { selectedDirectorStyle = style },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = selectedDirectorStyle.description,
+                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                    color = TextSecondary
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // ====================================================================
         // SEZIONE 3: COLONNA SONORA
         // ====================================================================
         Surface(
@@ -736,17 +800,24 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     // --- STEP 1: Analisi Video (AI Motion & Pose) ---
                     generationStatus = "ANALISI AI DEI VIDEO (MOTION & POSE)..."
                     val motionAnalyzer = MotionAnalyzer()
+                    val analysisSemaphore = Semaphore(3)
 
                     val enrichedMetadataList = withContext(Dispatchers.Default) {
                         videoMetadataList.map { video ->
                             async {
-                                val motionScore = motionAnalyzer.analyzeMotion(context, video.uri, video.durationMs)
-                                val actionPeaks = try {
-                                    findActionPeaks(context, video.uri, video.durationMs)
-                                } catch (_: Exception) {
-                                    emptyList<Long>()
+                                analysisSemaphore.withPermit {
+                                    val motionResult = motionAnalyzer.analyzeMotionDetailed(context, video.uri, video.durationMs)
+                                    val actionPeaks = try {
+                                        findActionPeaks(context, video.uri, video.durationMs)
+                                    } catch (_: Exception) {
+                                        emptyList<Long>()
+                                    }
+                                    video.copy(
+                                        motionScore = motionResult.globalScore,
+                                        actionPeaks = actionPeaks,
+                                        motionTimeline = motionResult.timeline
+                                    )
                                 }
-                                video.copy(motionScore = motionScore, actionPeaks = actionPeaks)
                             }
                         }.awaitAll()
                     }
@@ -770,7 +841,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
                         beatTimestamps = beats,
                         targetDurationSec = selectedDuration,
                         audioEnergyBuckets = audioSession.slicePlan.energyBuckets,
-                        effectiveBpm = audioSession.slicePlan.effectiveBpm
+                        effectiveBpm = audioSession.slicePlan.effectiveBpm,
+                        directorStyle = selectedDirectorStyle
                     )
                     lastPlanJson = jsonPlan
 
@@ -793,7 +865,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     ErrorLogger.log(
                         context = context,
                         error = e,
-                        settings = "orientamento=${selectedOrientation.name}, clip=${selectedVideos.size}, durata=${selectedDuration}s, musica=$selectedSoundtrack, colore=${selectedColorPreset.name}, vfx=${selectedVfxPreset.name}",
+                        settings = "orientamento=${selectedOrientation.name}, regia=${selectedDirectorStyle.name}, clip=${selectedVideos.size}, durata=${selectedDuration}s, musica=$selectedSoundtrack, colore=${selectedColorPreset.name}, vfx=${selectedVfxPreset.name}",
                         editPlanJson = lastPlanJson
                     )
                     generationStatus = "ERRORE: ${e.message?.uppercase()}"

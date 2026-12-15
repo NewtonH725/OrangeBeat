@@ -19,14 +19,16 @@ class AiDirector {
         beatTimestamps: List<Long>,
         targetDurationSec: Int,
         audioEnergyBuckets: FloatArray = FloatArray(0),
-        effectiveBpm: Int = 136
+        effectiveBpm: Int = 136,
+        directorStyle: DirectorStyle = DirectorStyle.BALANCED
     ): String {
         val sharedVideos = videos.map {
             SharedVideoMetadata(
                 id = it.uri.toString(),
                 durationMs = it.durationMs,
                 motionScore = it.motionScore,
-                actionPeaks = it.actionPeaks
+                actionPeaks = it.actionPeaks,
+                motionTimeline = it.motionTimeline
             )
         }
         val clips = core.generateEditPlan(
@@ -34,7 +36,8 @@ class AiDirector {
             beatTimestamps = beatTimestamps,
             targetDurationSec = targetDurationSec,
             audioEnergyBuckets = audioEnergyBuckets,
-            effectiveBpm = effectiveBpm
+            effectiveBpm = effectiveBpm,
+            directorStyle = directorStyle
         )
         return AiDirectorCore.toJsonString(clips)
     }
@@ -44,5 +47,6 @@ data class VideoMetadata(
     val uri: Uri,
     val durationMs: Long,
     val motionScore: Float = 0f,
-    val actionPeaks: List<Long> = emptyList()
+    val actionPeaks: List<Long> = emptyList(),
+    val motionTimeline: List<MotionTimelineSample> = emptyList()
 )

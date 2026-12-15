@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/NewtonH725/OrangeBeat/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v3.2.0-FF5E00?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release" />
+    <img src="https://img.shields.io/badge/Release-v3.3.0-FF5E00?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/Android-SDK%2035%20--%2037-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Target Android" />
   <img src="https://img.shields.io/badge/Ubuntu-Linux%20x64-E95420?style=for-the-badge&logo=ubuntu&logoColor=white" alt="Target Ubuntu" />
@@ -22,7 +22,7 @@
 
 ---
 
-## 📥 Risorse & Download Rapido (`v3.2.0`)
+## 📥 Risorse & Download Rapido (`v3.3.0`)
 
 Tutti i pacchetti eseguibili contengono il numero di versione nel nome e supportano l'**aggiornamento automatico OTA** da GitHub Releases:
 
@@ -44,7 +44,7 @@ Tutti i pacchetti eseguibili contengono il numero di versione nel nome e support
 * **Computer Vision & Pose Tracking On-Device:**
   * `MotionAnalyzer.kt`: Analisi energetica via Sum of Absolute Differences (SAD) a 64×64 pixel con riciclo immediato Bitmap (anti-OOM).
   * `PoseActionFinder.kt`: Tracciamento scheletrico tramite Google ML Kit Pose Detection a 480×270 pixel per identificare salti, squat, jerk ed estensioni pliometriche ($\Delta Y / \Delta t$).
-* **Regia Deterministica a 5 Fasi (`AiDirector.kt`):** Scomposizione ritmica in `INTRO`, `BUILDUP`, `DROP`, `BREAKDOWN` e `CLIMAX`. Sincronizzazione millimetrica dei tagli sui beat e applicazione di Speed Ramping (0.8x slow-motion e 1.25x fast-forward).
+* **Regia Deterministica a 5 Fasi & Virtual Sub-Clipping (`AiDirectorCore.kt`):** Scomposizione ritmica in `INTRO`, `BUILDUP`, `DROP`, `BREAKDOWN` e `CLIMAX`. Suddivisione automatica delle clip lunghe (`> 12s`) in scene virtuali con cooldown indipendente, **Wave Pacing** per gli intermezzi ritmici con zoom dinamico Ken Burns e selettore **Stile Regia AI (`DirectorStyle`: Bilanciato vs Adrenalina)**, oltre a tagli sui beat e Speed Ramping.
 * **Pipeline Hardware AndroidX Media3 Transformer (`VideoEditor.kt`):** Presentation scaling first, matrici cromatiche $4 \times 4$ `RgbMatrix`, zoom dinamico `KenBurnsMatrix`, shaders GLSL personalizzati (Old Film, TV Glitch CRT con aberrazione cromatica, Flash reattivo) e controllo DSP audio (`VolumeAudioProcessor.kt` con fade-in 500ms e fade-out 1500ms).
 * **Auto-Aggiornamento Integrato OTA (`AppUpdater.kt` / `DesktopAppUpdater.kt`):** Ispezione silente all'avvio da GitHub Releases API su tutte e tre le piattaforme, download atomico del pacchetto versionato (`.apk` su Android, `.deb` su Ubuntu, `.exe` su Windows) e installazione assistita.
 
@@ -52,7 +52,7 @@ Tutti i pacchetti eseguibili contengono il numero di versione nel nome e support
 
 ## 🧩 Struttura Multi-Piattaforma
 
-* **`:shared`**: Core comune Kotlin (`AiDirectorCore`, `AudioCatalogCore`, `OnsetAudioAnalyzerCore`, `MotionSadCore`, `ColorPreset`, `VfxPreset`, `OutputOrientation`, `ReleaseUpdaterCore`).
+* **`:shared`**: Core comune Kotlin (`AiDirectorCore`, `DirectorStyle`, `AudioCatalogCore`, `OnsetAudioAnalyzerCore`, `MotionSadCore`, `ColorPreset`, `VfxPreset`, `OutputOrientation`, `ReleaseUpdaterCore`).
 * **`:app` (Android)**: Jetpack Compose Material 3, Media3 Transformer, ML Kit Pose Detection, OpenGL ES 2.0 Shaders, `MediaCodec`.
 * **`:desktop` (Ubuntu & Windows)**: Compose Multiplatform (JVM), analisi e rendering `FFmpeg` / `FFprobe` 100% offline, pacchettizzazione nativa `.deb` e `.exe`.
 

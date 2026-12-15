@@ -1,6 +1,7 @@
 package com.example.crossreel.desktop
 
 import com.example.crossreel.MotionSadCore
+import com.example.crossreel.MotionTimelineSample
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -16,7 +17,8 @@ data class DesktopVideoProbe(
 
 data class DesktopVideoAnalysis(
     val motionScore: Float,
-    val actionPeaksMs: List<Long>
+    val actionPeaksMs: List<Long>,
+    val motionTimeline: List<MotionTimelineSample> = emptyList()
 )
 
 object DesktopMediaAnalyzer {
@@ -65,7 +67,7 @@ object DesktopMediaAnalyzer {
         val ffmpeg = FfmpegLocator.findFfmpeg() ?: return@withContext DesktopVideoAnalysis(0f, emptyList())
         if (durationMs <= 0L) return@withContext DesktopVideoAnalysis(0f, emptyList())
 
-        val numFrames = 8
+        val numFrames = (durationMs / 2000L).toInt().coerceIn(8, 22)
         val intervalMs = durationMs / (numFrames + 1)
         val frames = mutableListOf<ByteArray>()
         val timestamps = mutableListOf<Long>()
@@ -81,12 +83,13 @@ object DesktopMediaAnalyzer {
         }
 
         if (frames.size < 2) {
-            return@withContext DesktopVideoAnalysis(0f, emptyList())
+            return@withContext DesktopVideoAnalysis(0f, emptyList(), emptyList())
         }
 
         val motionScore = MotionSadCore.computeNormalizedSadScore(frames)
+        val motionTimeline = MotionSadCore.computeTimelineFromRgb24(frames, timestamps)
 
-        // Calcola i picchi energetici tra frame consecutivi per lo speed ramping di AiDirectorCore
+        // Calcola i picchi energetici con finestra locale (±2 intervalli) per non farli monopolizzare da un solo segmento
         val pairDiffs = mutableListOf<Pair<Long, Long>>()
         for (i in 0 until frames.size - 1) {
             val f1 = frames[i]
@@ -98,10 +101,26 @@ object DesktopMediaAnalyzer {
             pairDiffs.add(timestamps[i + 1] to diff)
         }
 
-        val avgDiff = if (pairDiffs.isNotEmpty()) pairDiffs.sumOf { it.second }.toDouble() / pairDiffs.size else 0.0
-        val peaks = pairDiffs.filter { it.second > avgDiff * 1.25 }.map { it.first }
+        val globalAvg = if (pairDiffs.isNotEmpty()) pairDiffs.sumOf { it.second }.toDouble() / pairDiffs.size else 0.0
+        val peaks = pairDiffs.indices.mapNotNull { idx ->
+            val wStart = (idx - 2).coerceAtLeast(0)
+            val wEnd = (idx + 2).coerceAtMost(pairDiffs.lastIndex)
+            var sum = 0.0
+            var count = 0
+            for (j in wStart..wEnd) {
+                sum += pairDiffs[j].second.toDouble()
+                count++
+            }
+            val localAvg = if (count > 0) sum / count else globalAvg
+            val diff = pairDiffs[idx].second.toDouble()
+            if (diff > localAvg * 1.25 && diff > globalAvg * 0.45) pairDiffs[idx].first else null
+        }
 
-        DesktopVideoAnalysis(motionScore = motionScore, actionPeaksMs = peaks)
+        DesktopVideoAnalysis(
+            motionScore = motionScore,
+            actionPeaksMs = peaks,
+            motionTimeline = motionTimeline
+        )
     }
 
     private fun extractScaledRgbFrame(ffmpeg: String, file: File, timeSec: String): ByteArray? {
