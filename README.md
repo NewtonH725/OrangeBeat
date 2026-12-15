@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/NewtonH725/OrangeBeat/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v3.1.0-FF5E00?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release" />
+    <img src="https://img.shields.io/badge/Release-v3.2.0-FF5E00?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release" />
   </a>
   <img src="https://img.shields.io/badge/Android-SDK%2035%20--%2037-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Target Android" />
   <img src="https://img.shields.io/badge/Ubuntu-Linux%20x64-E95420?style=for-the-badge&logo=ubuntu&logoColor=white" alt="Target Ubuntu" />
@@ -22,7 +22,7 @@
 
 ---
 
-## 📥 Risorse & Download Rapido (`v3.1.0`)
+## 📥 Risorse & Download Rapido (`v3.2.0`)
 
 Tutti i pacchetti eseguibili contengono il numero di versione nel nome e supportano l'**aggiornamento automatico OTA** da GitHub Releases:
 
@@ -39,9 +39,8 @@ Tutti i pacchetti eseguibili contengono il numero di versione nel nome e support
 
 * **100% On-Device & Privacy Assoluta:** Zero cloud, zero caricamento video su server esterni, zero credenziali API, zero abbonamenti. L'elaborazione e il montaggio avvengono interamente sul chip dello smartphone.
 * **Dual-Format Output (9:16 & 16:9):** Esportazione immediata in **Verticale 9:16 (1080×1920)** per Instagram Reels, TikTok e YouTube Shorts, oppure in **Orizzontale 16:9 (1920×1080)** per YouTube, TV e monitor da palestra.
-* **Smart Audio Director (`SmartAudioDirector.kt`):** Motore di intelligenza contestuale che analizza l'energia cinetica del video, i picchi delle pose, i filtri colore e gli effetti VFX scelti per selezionare la traccia musicale perfetta ed eliminare le intro lente (Drop-Hunting).
-* **Motore Audio Cloud-First con Fallback Locale (`RemoteAudioManager.kt`):** Catalogo musicale dinamico da GitHub Raw CDN (`catalog.json`) con caching atomico su disco e fallback istantaneo trasparente sul bundle offline locale (`res/raw/`, 16 tracce originali Drop-Hunter).
-* **Rilevamento Beat Fisico a Basso Livello (`RealBeatDetector.kt`):** Decodifica hardware dei flussi audio in PCM 16-bit a 44.1 kHz via `MediaCodec`, filtro digitale passa-basso IIR a 160 Hz (isolamento kick drum) e calcolo dell'energia RMS su finestre mobili a 50 ms.
+* **Audio Engine v4 (`AudioCatalogCore` + `AndroidAudioEngine`):** Motore audio 100% On-Device & Offline condiviso tra Android e Desktop, con selezione Shuffle-Bag priva di bias verso tracce lente e 16 basi high-octane validate da Gatekeeper DSP in `res/raw/`.
+* **Analisi Dual-Band Onset & Drop Scanner (`OnsetAudioAnalyzerCore.kt`):** Decodifica PCM 16-bit a 44.1 kHz, separazione bande Kick (`45–150 Hz`) e Transienti (`> 1800 Hz`), ricerca dinamica della finestra più esplosiva sulla durata del Reel, autocorrelazione BPM Octave-Aware (`118–176 BPM`) e curva energetica reale a `500 ms` per guidare i tagli di `AiDirectorCore`.
 * **Computer Vision & Pose Tracking On-Device:**
   * `MotionAnalyzer.kt`: Analisi energetica via Sum of Absolute Differences (SAD) a 64×64 pixel con riciclo immediato Bitmap (anti-OOM).
   * `PoseActionFinder.kt`: Tracciamento scheletrico tramite Google ML Kit Pose Detection a 480×270 pixel per identificare salti, squat, jerk ed estensioni pliometriche ($\Delta Y / \Delta t$).
@@ -53,7 +52,7 @@ Tutti i pacchetti eseguibili contengono il numero di versione nel nome e support
 
 ## 🧩 Struttura Multi-Piattaforma
 
-* **`:shared`**: Core comune Kotlin (`AiDirectorCore`, `BeatDspCore`, `MotionSadCore`, `ColorPreset`, `VfxPreset`, `OutputOrientation`, `ReleaseUpdaterCore`).
+* **`:shared`**: Core comune Kotlin (`AiDirectorCore`, `AudioCatalogCore`, `OnsetAudioAnalyzerCore`, `MotionSadCore`, `ColorPreset`, `VfxPreset`, `OutputOrientation`, `ReleaseUpdaterCore`).
 * **`:app` (Android)**: Jetpack Compose Material 3, Media3 Transformer, ML Kit Pose Detection, OpenGL ES 2.0 Shaders, `MediaCodec`.
 * **`:desktop` (Ubuntu & Windows)**: Compose Multiplatform (JVM), analisi e rendering `FFmpeg` / `FFprobe` 100% offline, pacchettizzazione nativa `.deb` e `.exe`.
 
@@ -115,20 +114,9 @@ Tutti i pacchetti eseguibili contengono il numero di versione nel nome e support
                │
        ┌───────┴───────┐
        ▼               ▼
-[ MotionAnalyzer ]   [ PoseActionFinder ]
-(SAD 64×64 Pixel)    (ML Kit Pose ΔY)
-(Energia Cinetica)   (Picchi di Salto/Squat)
-       │               │
-       └───────┬───────┘
-               ▼
-    [ SmartAudioDirector ]
- (Scoring Matrice: VFX + Color + Cinetica)
-               │
-       ┌───────┴───────┐
-       ▼               ▼
-[ RemoteAudioManager ] [ RealBeatDetector ]
-(GitHub Raw CDN)       (MediaCodec PCM 16-bit)
-(Fallback res/raw/)    (Filtro Passa-Basso 160 Hz)
+[ AudioCatalogCore ] [ OnsetAudioAnalyzerCore ]
+(Shuffle-Bag 16 MP3) (Dual-Band Onset 25ms)
+(100% On-Device)     (Drop Scanner + BPM 118-176)
        │               │
        └───────┬───────┘
                ▼
@@ -190,15 +178,14 @@ Tutti i pacchetti eseguibili contengono il numero di versione nel nome e support
 
 ---
 
-## 🎵 Catalogo Musicale Drop-Hunter
+## 🎵 Catalogo Musicale High-Octane (`Audio Engine v4`)
 
-Ogni brano è sincronizzato tramite l'algoritmo **Drop-Hunter** per eliminare le intro lente e colpire il primo beat energico:
+Ogni brano è validato tramite Gatekeeper DSP (Zero-Intro, Zero-Dip, `137–172 BPM` reali) e normalizzato a `-14 LUFS`:
 
-* **TECHNO:** `techno_01` (133 BPM), `techno_02` (100 BPM), `techno_03` (133 BPM), `techno_04` (120 BPM)
-* **DUBSTEP:** `dubstep_01` (133 BPM), `dubstep_02` (109 BPM), `dubstep_03` (133 BPM), `dubstep_04` (171 BPM)
-* **ROCK:** `rock_01` (80 BPM), `rock_02` (150 BPM), `rock_03` (92 BPM), `rock_04` (133 BPM)
-* **METAL:** `metal_01` (86 BPM), `metal_02` (86 BPM), `metal_03` (150 BPM), `metal_04` (86 BPM)
-* **MOTIVATIONAL:** `motivational_01` (133 BPM)
+* **TECHNO:** `techno_01` (140 BPM), `techno_02` (137 BPM), `techno_03` (140 BPM), `techno_04` (140 BPM)
+* **DUBSTEP:** `dubstep_01` (141 BPM), `dubstep_02` (141 BPM), `dubstep_03` (140 BPM), `dubstep_04` (140 BPM)
+* **ROCK:** `rock_01` (150 BPM), `rock_02` (144 BPM), `rock_03` (150 BPM), `rock_04` (150 BPM)
+* **METAL:** `metal_01` (172 BPM), `metal_02` (150 BPM), `metal_03` (141 BPM), `metal_04` (160 BPM)
 
 ---
 

@@ -493,31 +493,22 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                                         }.awaitAll()
                                     }
 
-                                    val avgMotion = if (analyzed.isNotEmpty()) analyzed.map { it.motionScore }.average().toFloat() else 0f
-
-                                    statusText = "2/4 Smart Audio Director ($selectedSoundtrack)..."
-                                    val audioSel = DesktopAudioManager.selectAndPrepareTrack(
-                                        genre = selectedSoundtrack,
-                                        durationSeconds = selectedDuration,
-                                        colorPreset = selectedColorPreset,
-                                        vfxPreset = selectedVfxPreset,
-                                        orientation = selectedOrientation,
-                                        avgMotionScore = avgMotion
-                                    )
-
-                                    statusText = "3/4 Rilevamento beat (160 Hz LPF + RMS) su ${audioSel.trackId}..."
                                     val targetMs = selectedDuration * 1000L
-                                    val beats = DesktopBeatDetector.findBeats(
-                                        audioFile = audioSel.file,
-                                        startOffsetMs = audioSel.startOffsetMs,
+
+                                    statusText = "2/4 Audio Engine v4 ($selectedSoundtrack)..."
+                                    val audioSession = DesktopAudioManager.prepareSession(
+                                        genreInput = selectedSoundtrack,
                                         targetDurationMs = targetMs
                                     )
 
+                                    statusText = "3/4 Regia AI su ${audioSession.spec.id} (${audioSession.slicePlan.effectiveBpm} BPM)..."
                                     val plan = withContext(Dispatchers.Default) {
                                         AiDirectorCore().generateEditPlan(
                                             videos = analyzed,
-                                            beatTimestamps = beats,
-                                            targetDurationSec = selectedDuration
+                                            beatTimestamps = audioSession.slicePlan.beatTimestampsMs,
+                                            targetDurationSec = selectedDuration,
+                                            audioEnergyBuckets = audioSession.slicePlan.energyBuckets,
+                                            effectiveBpm = audioSession.slicePlan.effectiveBpm
                                         )
                                     }
 
@@ -525,8 +516,8 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                                     val outFile = DesktopVideoEditor.executeEditPlan(
                                         videoFiles = selectedVideos,
                                         plan = plan,
-                                        audioFile = audioSel.file,
-                                        audioStartOffsetMs = audioSel.startOffsetMs,
+                                        audioFile = audioSession.file,
+                                        audioStartOffsetMs = audioSession.slicePlan.startOffsetMs,
                                         targetDurationMs = targetMs,
                                         outputFps = detectedOutputFps,
                                         colorPreset = selectedColorPreset,

@@ -119,8 +119,10 @@ object DesktopVideoEditor {
 
         filterParts.add("${concatLabels.joinToString("")}concat=n=${concatLabels.size}:v=1:a=0[vout]")
 
-        val fadeOutStartSec = String.format(Locale.US, "%.3f", maxOf(0.0, (targetDurationMs - 1500L) / 1000.0))
-        filterParts.add("[$audioInputIndex:a]afade=t=in:st=0:d=0.5,afade=t=out:st=$fadeOutStartSec:d=1.5[aout]")
+        val fadeOutDur = minOf(0.75, (targetDurationMs / 1000.0) / 6.0).coerceAtLeast(0.15)
+        val fadeOutStartSec = String.format(Locale.US, "%.3f", maxOf(0.0, (targetDurationMs / 1000.0) - fadeOutDur))
+        val fadeOutDurSec = String.format(Locale.US, "%.3f", fadeOutDur)
+        filterParts.add("[$audioInputIndex:a]afade=t=in:st=0:d=0.025,afade=t=out:st=$fadeOutStartSec:d=$fadeOutDurSec[aout]")
 
         cmd.add("-filter_complex")
         cmd.add(filterParts.joinToString(";"))

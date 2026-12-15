@@ -17,7 +17,9 @@ class AiDirector {
     fun generateEditPlanLocal(
         videos: List<VideoMetadata>,
         beatTimestamps: List<Long>,
-        targetDurationSec: Int
+        targetDurationSec: Int,
+        audioEnergyBuckets: FloatArray = FloatArray(0),
+        effectiveBpm: Int = 136
     ): String {
         val sharedVideos = videos.map {
             SharedVideoMetadata(
@@ -27,7 +29,13 @@ class AiDirector {
                 actionPeaks = it.actionPeaks
             )
         }
-        val clips = core.generateEditPlan(sharedVideos, beatTimestamps, targetDurationSec)
+        val clips = core.generateEditPlan(
+            videos = sharedVideos,
+            beatTimestamps = beatTimestamps,
+            targetDurationSec = targetDurationSec,
+            audioEnergyBuckets = audioEnergyBuckets,
+            effectiveBpm = effectiveBpm
+        )
         return AiDirectorCore.toJsonString(clips)
     }
 }

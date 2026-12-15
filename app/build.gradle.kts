@@ -12,15 +12,15 @@ android {
     // - Y (versionMinor): Incrementa (+1, azzerando Z) per upgrade sostanziosi e miglioramenti importanti.
     // - Z (versionPatch): Incrementa (+1) solo per bug fix, correzioni e upgrade minori.
     val versionMajor = 3 // Incrementa SOLO per introduzione di nuove funzionalità (v3.0.0 Desktop Ubuntu & Windows + Multi-Platform OTA)
-    val versionMinor = 1 // Incrementa per upgrade sostanziosi e più importanti (v3.1.0 Nuovo VU Meter Desktop & fix slider durata)
+    val versionMinor = 2 // Incrementa per upgrade sostanziosi e più importanti (v3.2.0 Audio Engine v4: Dual-Band Onset DSP, Shuffle-Bag & Catalogo High-Octane)
     val versionPatch = 0 // Incrementa per bug fix e upgrade minori
 
     defaultConfig {
         applicationId = "com.example.crossreel"
         minSdk = 35
         targetSdk = 37
-        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 30100 per v3.1.0
-        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v3.1.0"
+        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 30200 per v3.2.0
+        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v3.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -14,9 +14,9 @@ import java.nio.ByteBuffer
  */
 class VolumeAudioProcessor(
     private val volume: Float = 1.0f,
-    private val fadeInDurationMs: Long = 500L,
+    private val fadeInDurationMs: Long = 25L,
     private val fadeOutStartMs: Long = -1L,
-    private val fadeOutDurationMs: Long = 1500L
+    private val fadeOutDurationMs: Long = 750L
 ) : BaseAudioProcessor() {
 
     private var sampleRate = 44100
@@ -64,7 +64,7 @@ class VolumeAudioProcessor(
 
                 if (fadeOutEnabled && posMs >= fadeOutStartMs) {
                     val fadeOut = (1f - ((posMs - fadeOutStartMs).toFloat() / fadeOutDurationMs.toFloat())).coerceIn(0f, 1f)
-                    gain *= fadeOut
+                    gain *= (fadeOut * fadeOut)
                 }
             }
 

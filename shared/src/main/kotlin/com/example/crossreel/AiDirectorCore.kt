@@ -65,14 +65,27 @@ class AiDirectorCore {
         CLIMAX(0.75f, 1.00f)
     }
 
-    private fun getSectionForTimeline(currentTimelineMs: Long, targetMs: Long): MusicSection {
-        val progress = if (targetMs > 0) (currentTimelineMs.toFloat() / targetMs.toFloat()).coerceIn(0f, 1f) else 0f
+    private fun resolveDynamicSection(
+        currentTimelineMs: Long,
+        targetMs: Long,
+        cutCounter: Int,
+        audioEnergyBuckets: FloatArray
+    ): MusicSection {
+        val progress = if (targetMs > 0L) (currentTimelineMs.toFloat() / targetMs.toFloat()).coerceIn(0f, 1f) else 0f
+        if (cutCounter == 0) return MusicSection.DROP
+        if (progress >= 0.78f) return MusicSection.CLIMAX
+
+        val bucketIdx = (currentTimelineMs / OnsetAudioAnalyzerCore.ENERGY_BUCKET_MS).toInt()
+        val energy = if (audioEnergyBuckets.isNotEmpty()) {
+            audioEnergyBuckets[bucketIdx.coerceIn(0, audioEnergyBuckets.lastIndex)]
+        } else {
+            0.80f
+        }
+
         return when {
-            progress < MusicSection.INTRO.endPct -> MusicSection.INTRO
-            progress < MusicSection.BUILDUP.endPct -> MusicSection.BUILDUP
-            progress < MusicSection.DROP.endPct -> MusicSection.DROP
-            progress < MusicSection.BREAKDOWN.endPct -> MusicSection.BREAKDOWN
-            else -> MusicSection.CLIMAX
+            energy < 0.45f -> MusicSection.BREAKDOWN
+            energy >= 0.72f -> MusicSection.DROP
+            else -> MusicSection.BUILDUP
         }
     }
 
@@ -83,26 +96,22 @@ class AiDirectorCore {
         isVeryScarceFootage: Boolean
     ): List<Int> {
         val basePattern = when (section) {
-            MusicSection.INTRO -> listOf(8, 4, 8, 4)
-            MusicSection.BUILDUP -> if (isLongReel) {
-                listOf(4, 4, 2, 2, 4, 2, 2, 1)
-            } else {
-                listOf(4, 2, 2, 1, 4, 2, 1, 1)
-            }
+            MusicSection.INTRO -> listOf(2, 2, 2, 1)
+            MusicSection.BUILDUP -> listOf(2, 2, 2, 1, 2, 1)
             MusicSection.DROP -> if (isLongReel) {
-                listOf(2, 2, 1, 1, 2, 4, 2, 1, 1)
+                listOf(2, 2, 1, 1, 2, 2, 1, 1)
             } else {
-                listOf(1, 1, 2, 1, 1, 2, 1, 1)
+                listOf(2, 1, 1, 2, 2, 1, 1)
             }
-            MusicSection.BREAKDOWN -> listOf(8, 4, 8)
+            MusicSection.BREAKDOWN -> listOf(4, 2, 4)
             MusicSection.CLIMAX -> if (isLongReel) {
                 if (inFinalBurst) {
-                    listOf(1, 1, 2, 1, 1, 1, 2)
+                    listOf(1, 1, 2, 1, 1, 2)
                 } else {
-                    listOf(4, 2, 4, 2, 2, 2)
+                    listOf(2, 1, 2, 1, 1, 2)
                 }
             } else {
-                listOf(2, 2, 1, 1, 1, 2, 1, 4)
+                listOf(1, 1, 2, 1, 1, 2)
             }
         }
 
@@ -110,7 +119,7 @@ class AiDirectorCore {
             return basePattern.map { beats ->
                 when {
                     beats <= 1 -> 2
-                    beats == 2 && (section == MusicSection.INTRO || section == MusicSection.BREAKDOWN || section == MusicSection.BUILDUP) -> 4
+                    beats == 2 && (section == MusicSection.BREAKDOWN || section == MusicSection.BUILDUP) -> 4
                     else -> beats
                 }
             }
@@ -121,7 +130,9 @@ class AiDirectorCore {
     fun generateEditPlan(
         videos: List<SharedVideoMetadata>,
         beatTimestamps: List<Long>,
-        targetDurationSec: Int
+        targetDurationSec: Int,
+        audioEnergyBuckets: FloatArray = FloatArray(0),
+        @Suppress("UNUSED_PARAMETER") effectiveBpm: Int = 136
     ): List<EditClipPlan> {
         val plan = mutableListOf<EditClipPlan>()
         var currentTimelineMs = 0L
@@ -218,7 +229,7 @@ class AiDirectorCore {
             }
 
             val remainingTimelineMs = targetMs - currentTimelineMs
-            val section = getSectionForTimeline(currentTimelineMs, targetMs)
+            val section = resolveDynamicSection(currentTimelineMs, targetMs, cutCounter, audioEnergyBuckets)
 
             val inFinalBurst = isLongReel &&
                 section == MusicSection.CLIMAX &&

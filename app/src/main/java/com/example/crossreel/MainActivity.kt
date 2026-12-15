@@ -751,34 +751,27 @@ fun MainScreen(modifier: Modifier = Modifier) {
                         }.awaitAll()
                     }
 
-                    // --- STEP 2: Smart Audio Selection & Beat Detection ---
-                    generationStatus = "SELEZIONE AUDIO INTELLIGENTE & BEAT..."
-                    val avgMotion = if (enrichedMetadataList.isNotEmpty()) {
-                        enrichedMetadataList.map { it.motionScore }.average().toFloat()
-                    } else 0.5f
-                    val totalDurationSec = (enrichedMetadataList.sumOf { it.durationMs } / 1000f).coerceAtLeast(1f)
-                    val peakDensity = enrichedMetadataList.sumOf { it.actionPeaks.size } / totalDurationSec
-
-                    val audioContext = SmartAudioDirector.AudioContext(
-                        genre = selectedSoundtrack,
-                        durationSeconds = selectedDuration,
-                        colorPreset = selectedColorPreset,
-                        vfxPreset = selectedVfxPreset,
-                        orientation = selectedOrientation,
-                        avgMotionScore = avgMotion,
-                        actionPeakDensity = peakDensity
+                    // --- STEP 2: Audio Engine v4 (Shuffle-Bag + Onset DSP + Best-Window Drop) ---
+                    generationStatus = "ANALISI DROP & BEAT ON-DEVICE..."
+                    val targetDurationMs = selectedDuration * 1000L
+                    val audioSession = AndroidAudioEngine.prepareSession(
+                        context = context,
+                        genreInput = selectedSoundtrack,
+                        targetDurationMs = targetDurationMs
                     )
-                    val audioSource = withContext(Dispatchers.IO) {
-                        SmartAudioDirector.selectOptimalAudio(context, audioContext)
-                    }
-
-                    val realBeatDetector = RealBeatDetector()
-                    val beats = realBeatDetector.findBeats(context, audioSource, selectedDuration * 1000L)
+                    val audioSource = audioSession.audioSource
+                    val beats = audioSession.slicePlan.beatTimestampsMs
 
                     // --- STEP 3: Regia Intelligente ---
                     generationStatus = "CALCOLO TAGLI INTELLIGENTI..."
                     val director = AiDirector()
-                    val jsonPlan = director.generateEditPlanLocal(enrichedMetadataList, beats, selectedDuration)
+                    val jsonPlan = director.generateEditPlanLocal(
+                        videos = enrichedMetadataList,
+                        beatTimestamps = beats,
+                        targetDurationSec = selectedDuration,
+                        audioEnergyBuckets = audioSession.slicePlan.energyBuckets,
+                        effectiveBpm = audioSession.slicePlan.effectiveBpm
+                    )
                     lastPlanJson = jsonPlan
 
                     // --- STEP 4: Montaggio & Rendering Media3 ---

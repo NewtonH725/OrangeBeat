@@ -53,7 +53,7 @@ class VideoEditor(private val context: Context) {
     ): Uri = executeEditPlan(
         videos = videos,
         jsonPlan = jsonPlan,
-        audioSource = AudioSource.RawResource(audioResId),
+        audioSource = AudioSource.RawResource(resId = audioResId, trackId = "raw_$audioResId"),
         targetDurationMs = targetDurationMs,
         colorPreset = colorPreset,
         vfxPreset = vfxPreset,
@@ -172,20 +172,8 @@ class VideoEditor(private val context: Context) {
 
             val videoSequence = EditedMediaItemSequence(editedMediaItems)
 
-            // Aggiungiamo la traccia audio musicale (tagliata alla durata esatta del video da file locale o risorsa raw)
+            // Aggiungiamo la traccia audio musicale (tagliata alla durata esatta del video dalla risorsa raw)
             val audioMediaItem = when (audioSource) {
-                is AudioSource.LocalFile -> {
-                    val startMs = audioSource.startOffsetMs
-                    MediaItem.Builder()
-                        .setUri(Uri.fromFile(audioSource.file))
-                        .setClippingConfiguration(
-                            MediaItem.ClippingConfiguration.Builder()
-                                .setStartPositionMs(startMs)
-                                .setEndPositionMs(startMs + targetDurationMs)
-                                .build()
-                        )
-                        .build()
-                }
                 is AudioSource.RawResource -> {
                     val audioUri = Uri.parse("android.resource://${context.packageName}/${audioSource.resId}")
                     val startMs = audioSource.startOffsetMs
@@ -200,13 +188,14 @@ class VideoEditor(private val context: Context) {
                         .build()
                 }
             }
-                
-            // Audio: Musica a guadagno unitario + Fade-In di 500ms + fade-out finale di 1.5s
+
+            // Audio: attacco istantaneo (25ms anti-click) + fade-out finale compatto con curva quadratica
+            val effectiveFadeOutMs = minOf(750L, targetDurationMs / 6L).coerceAtLeast(150L)
             val musicBoostProcessor = VolumeAudioProcessor(
                 volume = 1.0f,
-                fadeInDurationMs = 500L,
-                fadeOutStartMs = maxOf(0L, targetDurationMs - 1500L),
-                fadeOutDurationMs = 1500L
+                fadeInDurationMs = 25L,
+                fadeOutStartMs = maxOf(0L, targetDurationMs - effectiveFadeOutMs),
+                fadeOutDurationMs = effectiveFadeOutMs
             )
             
             val audioSequence = EditedMediaItemSequence(
