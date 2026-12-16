@@ -1,0 +1,5 @@
+yt-dlp==2026.12.12
+opencv-python==5.1.0.95
+torch==2.15.0
+numpy==2.5.5
+psutil==7.2.2

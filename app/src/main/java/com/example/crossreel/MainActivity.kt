@@ -550,7 +550,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(20.dp))
 
         // ====================================================================
-        // SEZIONE 2B: STILE REGIA AI (BILANCIATO VS ADRENALINA)
+        // SEZIONE 2B: STILE REGIA AI
         // ====================================================================
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -584,16 +584,15 @@ fun MainScreen(modifier: Modifier = Modifier) {
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Row(
+                LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    DirectorStyle.entries.forEach { style ->
+                    items(DirectorStyle.entries) { style ->
                         ExpressiveFilterChip(
                             title = style.chipLabel,
                             isSelected = style == selectedDirectorStyle,
-                            onClick = { selectedDirectorStyle = style },
-                            modifier = Modifier.weight(1f)
+                            onClick = { selectedDirectorStyle = style }
                         )
                     }
                 }

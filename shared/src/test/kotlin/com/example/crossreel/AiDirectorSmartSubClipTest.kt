@@ -198,4 +198,140 @@ class AiDirectorSmartSubClipTest {
         assertTrue("Il tratto calmo (${timeline[0].score}) deve avere score inferiore al tratto esplosivo (${timeline[1].score})", timeline[0].score < timeline[1].score)
         assertTrue("Il tratto esplosivo deve avere score > 0.50f (era ${timeline[1].score})", timeline[1].score > 0.50f)
     }
+
+    @Test
+    fun directorStyle_preservesBalancedAndAdrenalineOrderAndDefault() {
+        assertTrue(DirectorStyle.entries.size == 3)
+        assertTrue(DirectorStyle.entries[0] == DirectorStyle.BALANCED)
+        assertTrue(DirectorStyle.entries[1] == DirectorStyle.ADRENALINE)
+        assertTrue(DirectorStyle.entries[2] == DirectorStyle.REFERENCE)
+    }
+
+    @Test
+    fun referenceMode_generatesAccurateTimelineAcross15s30s45s60sAndAvoidsDeadStatic() {
+        val deadStatic = SharedVideoMetadata(
+            id = "dead_wall",
+            durationMs = 10_000L,
+            motionScore = 0.005f,
+            motionTimeline = listOf(MotionTimelineSample(2000L, 0.005f), MotionTimelineSample(6000L, 0.004f))
+        )
+        val mixed40s = buildMixed40sClip("mixed_40s")
+        val fastSki = SharedVideoMetadata(
+            id = "fast_ski",
+            durationMs = 12_000L,
+            motionScore = 0.89f,
+            actionPeaks = listOf(3000L, 6500L, 9500L),
+            motionTimeline = listOf(
+                MotionTimelineSample(2500L, 0.86f),
+                MotionTimelineSample(6000L, 0.91f),
+                MotionTimelineSample(9500L, 0.88f)
+            )
+        )
+        val videos = listOf(deadStatic, mixed40s, fastSki)
+        val director = AiDirectorCore()
+
+        for (durationSec in listOf(15, 30, 45, 60)) {
+            val targetMs = durationSec * 1000L
+            val beats = OnsetAudioAnalyzerCore.generateRegularBeats(136.0, targetMs)
+            val energy = FloatArray((targetMs / OnsetAudioAnalyzerCore.ENERGY_BUCKET_MS).toInt()) { idx ->
+                if (idx % 12 in 5..6) 0.48f else 0.82f
+            }
+
+            val plan = director.generateEditPlan(
+                videos = videos,
+                beatTimestamps = beats,
+                targetDurationSec = durationSec,
+                audioEnergyBuckets = energy,
+                effectiveBpm = 136,
+                directorStyle = DirectorStyle.REFERENCE
+            )
+
+            assertTrue("Il piano REFERENCE da ${durationSec}s non deve essere vuoto", plan.isNotEmpty())
+            val totalTimelineMs = plan.sumOf { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() }
+            assertTrue(
+                "Durata timeline REFERENCE (${totalTimelineMs}ms) distante dal target (${targetMs}ms) su ${durationSec}s",
+                abs(totalTimelineMs - targetMs) <= 200L
+            )
+            assertTrue(
+                "Tutte le clip del piano REFERENCE devono avere intervalli validi",
+                plan.all { it.startTimeMs >= 0L && it.endTimeMs > it.startTimeMs && it.speed > 0.0 }
+            )
+            val deadCuts = plan.count { it.videoIndex == 0 }
+            val aliveCuts = plan.count { it.videoIndex != 0 }
+            assertTrue(
+                "REFERENCE deve evitare la clip statica morta ($deadCuts) rispetto alle clip vive ($aliveCuts)",
+                aliveCuts > deadCuts
+            )
+        }
+    }
+
+    @Test
+    fun referenceMode_respectsCustomCalibratedReferenceDirectorProfile() {
+        val mixed40s = buildMixed40sClip("mixed_40s")
+        val fastSki = SharedVideoMetadata(
+            id = "fast_ski",
+            durationMs = 12_000L,
+            motionScore = 0.90f,
+            actionPeaks = listOf(3000L, 6500L, 9500L),
+            motionTimeline = listOf(
+                MotionTimelineSample(2500L, 0.88f),
+                MotionTimelineSample(6000L, 0.92f),
+                MotionTimelineSample(9500L, 0.89f)
+            )
+        )
+        val videos = listOf(mixed40s, fastSki)
+        val beats = OnsetAudioAnalyzerCore.generateRegularBeats(140.0, 30_000L)
+        val energy = FloatArray(60) { 0.80f }
+
+        val rapidProfile = ReferenceDirectorProfile(
+            profileId = "test-rapid",
+            dropPatternShort = listOf(1, 1, 1, 1),
+            dropPatternLong = listOf(1, 1, 1, 1),
+            climaxPattern = listOf(1, 1, 1, 1),
+            breakdownEnergyMax = 0.30f,
+            dropEnergyMin = 0.65f,
+            enableIntroWindowOnLongReels = false,
+            highEnergyMotionWeight = 0.92f,
+            speedRampProbability = 0.0f,
+            adaptiveSlowMoProbability = 0.0f
+        )
+        val calmProfile = ReferenceDirectorProfile(
+            profileId = "test-calm",
+            introPattern = listOf(4, 4),
+            buildupPattern = listOf(4, 2, 4),
+            dropPatternShort = listOf(4, 2, 4),
+            dropPatternLong = listOf(4, 2, 4),
+            breakdownPattern = listOf(4, 4),
+            climaxPattern = listOf(4, 2),
+            breakdownEnergyMax = 0.85f,
+            dropEnergyMin = 0.90f,
+            enableIntroWindowOnLongReels = true,
+            calmInverseMotionWeight = 0.90f,
+            calmAliveBonus = 0.35f,
+            speedRampProbability = 0.0f,
+            adaptiveSlowMoProbability = 0.0f
+        )
+
+        val rapidPlan = AiDirectorCore(rapidProfile).generateEditPlan(
+            videos = videos,
+            beatTimestamps = beats,
+            targetDurationSec = 30,
+            audioEnergyBuckets = energy,
+            effectiveBpm = 140,
+            directorStyle = DirectorStyle.REFERENCE
+        )
+        val calmPlan = AiDirectorCore(calmProfile).generateEditPlan(
+            videos = videos,
+            beatTimestamps = beats,
+            targetDurationSec = 30,
+            audioEnergyBuckets = energy,
+            effectiveBpm = 140,
+            directorStyle = DirectorStyle.REFERENCE
+        )
+
+        assertTrue(
+            "Il profilo rapido (${rapidPlan.size} tagli) deve produrre più tagli del profilo disteso (${calmPlan.size} tagli)",
+            rapidPlan.size > calmPlan.size
+        )
+    }
 }

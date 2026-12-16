@@ -21,7 +21,9 @@ data class SharedVideoMetadata(
     val motionTimeline: List<MotionTimelineSample> = emptyList()
 )
 
-class AiDirectorCore {
+class AiDirectorCore(
+    private val referenceProfile: ReferenceDirectorProfile = ReferenceDirectorProfile.DEFAULT
+) {
 
     companion object {
         private const val BIN_SIZE_MS = 100L
@@ -264,7 +266,8 @@ class AiDirectorCore {
 
         // Hook iniziale sempre incisivo sul primo taglio
         if (cutCounter == 0) return MusicSection.DROP
-        if (progress >= 0.78f) return MusicSection.CLIMAX
+        val climaxThreshold = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.climaxStartProgress else 0.78f
+        if (progress >= climaxThreshold) return MusicSection.CLIMAX
 
         val bucketIdx = (currentTimelineMs / OnsetAudioAnalyzerCore.ENERGY_BUCKET_MS).toInt()
         val energy = if (audioEnergyBuckets.isNotEmpty()) {
@@ -277,6 +280,39 @@ class AiDirectorCore {
             return when {
                 energy < 0.40f -> MusicSection.BREAKDOWN
                 energy >= 0.68f -> MusicSection.DROP
+                else -> MusicSection.BUILDUP
+            }
+        }
+
+        if (directorStyle == DirectorStyle.REFERENCE) {
+            if (hasCalmScenes && remainingTimelineMs >= 2200L) {
+                if (referenceProfile.enableIntroWindowOnLongReels &&
+                    targetDurationSec >= 20 &&
+                    !hasEmittedCalmCut &&
+                    currentTimelineMs in 1800L..4800L
+                ) {
+                    return MusicSection.INTRO
+                }
+
+                val calmCadenceMs = when {
+                    targetDurationSec >= 40 -> referenceProfile.calmCadenceLongMs
+                    targetDurationSec >= 25 -> referenceProfile.calmCadenceMediumMs
+                    else -> referenceProfile.calmCadenceShortMs
+                }
+                val maxCalmStreak = if (targetDurationSec >= 35 && calmSceneCount >= 2) 2 else 1
+                val relativeDip = energy <= (medianAudioEnergy - 0.10f).coerceAtLeast(0.52f)
+
+                if (consecutiveCalmCuts == 0 && (msSinceLastCalmCut >= calmCadenceMs || (msSinceLastCalmCut >= 4_500L && relativeDip))) {
+                    return MusicSection.BREAKDOWN
+                }
+                if (consecutiveCalmCuts in 1 until maxCalmStreak && relativeDip && energy < 0.62f) {
+                    return MusicSection.BREAKDOWN
+                }
+            }
+
+            return when {
+                energy < referenceProfile.breakdownEnergyMax -> MusicSection.BREAKDOWN
+                energy >= referenceProfile.dropEnergyMin -> MusicSection.DROP
                 else -> MusicSection.BUILDUP
             }
         }
@@ -315,25 +351,40 @@ class AiDirectorCore {
         section: MusicSection,
         isLongReel: Boolean,
         inFinalBurst: Boolean,
-        isVeryScarceFootage: Boolean
+        isVeryScarceFootage: Boolean,
+        directorStyle: DirectorStyle = DirectorStyle.BALANCED
     ): List<Int> {
-        val basePattern = when (section) {
-            MusicSection.INTRO -> listOf(2, 2, 2, 1)
-            MusicSection.BUILDUP -> listOf(2, 2, 2, 1, 2, 1)
-            MusicSection.DROP -> if (isLongReel) {
-                listOf(2, 2, 1, 1, 2, 2, 1, 1)
-            } else {
-                listOf(2, 1, 1, 2, 2, 1, 1)
-            }
-            MusicSection.BREAKDOWN -> listOf(4, 2, 4)
-            MusicSection.CLIMAX -> if (isLongReel) {
-                if (inFinalBurst) {
-                    listOf(1, 1, 2, 1, 1, 2)
+        val basePattern = if (directorStyle == DirectorStyle.REFERENCE) {
+            when (section) {
+                MusicSection.INTRO -> referenceProfile.introPattern
+                MusicSection.BUILDUP -> referenceProfile.buildupPattern
+                MusicSection.DROP -> if (isLongReel) referenceProfile.dropPatternLong else referenceProfile.dropPatternShort
+                MusicSection.BREAKDOWN -> referenceProfile.breakdownPattern
+                MusicSection.CLIMAX -> if (isLongReel && inFinalBurst) {
+                    referenceProfile.climaxFinalBurstPattern
                 } else {
-                    listOf(2, 1, 2, 1, 1, 2)
+                    referenceProfile.climaxPattern
                 }
-            } else {
-                listOf(1, 1, 2, 1, 1, 2)
+            }.ifEmpty { listOf(2, 2, 1, 1) }
+        } else {
+            when (section) {
+                MusicSection.INTRO -> listOf(2, 2, 2, 1)
+                MusicSection.BUILDUP -> listOf(2, 2, 2, 1, 2, 1)
+                MusicSection.DROP -> if (isLongReel) {
+                    listOf(2, 2, 1, 1, 2, 2, 1, 1)
+                } else {
+                    listOf(2, 1, 1, 2, 2, 1, 1)
+                }
+                MusicSection.BREAKDOWN -> listOf(4, 2, 4)
+                MusicSection.CLIMAX -> if (isLongReel) {
+                    if (inFinalBurst) {
+                        listOf(1, 1, 2, 1, 1, 2)
+                    } else {
+                        listOf(2, 1, 2, 1, 1, 2)
+                    }
+                } else {
+                    listOf(1, 1, 2, 1, 1, 2)
+                }
             }
         }
 
@@ -488,6 +539,7 @@ class AiDirectorCore {
             }
 
             val isCalmSection = section == MusicSection.INTRO || section == MusicSection.BREAKDOWN
+            val minCutMs = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.minCutTimelineMs else MIN_CUT_TIMELINE_MS
             var clipDuration: Long
             var nextBeatIdx: Int
 
@@ -495,7 +547,7 @@ class AiDirectorCore {
                 nextBeatIdx = totalBeats - 1
                 clipDuration = remainingTimelineMs
             } else {
-                val pattern = getRhythmPattern(section, isLongReel, inFinalBurst, isVeryScarceFootage)
+                val pattern = getRhythmPattern(section, isLongReel, inFinalBurst, isVeryScarceFootage, directorStyle)
                 val patternIdx = sectionRhythmIdx[section] ?: 0
                 val beatJump = pattern[patternIdx % pattern.size]
                 sectionRhythmIdx[section] = patternIdx + 1
@@ -503,7 +555,7 @@ class AiDirectorCore {
                 nextBeatIdx = minOf(beatIdx + beatJump - 1, totalBeats - 1)
                 clipDuration = beatTimestamps[nextBeatIdx] - currentTimelineMs
 
-                while (clipDuration < MIN_CUT_TIMELINE_MS && nextBeatIdx < totalBeats - 1) {
+                while (clipDuration < minCutMs && nextBeatIdx < totalBeats - 1) {
                     nextBeatIdx++
                     clipDuration = beatTimestamps[nextBeatIdx] - currentTimelineMs
                 }
@@ -521,6 +573,24 @@ class AiDirectorCore {
                     if (clipDuration > MAX_CALM_CUT_TIMELINE_MS && nextBeatIdx > beatIdx) {
                         val prevDuration = beatTimestamps[nextBeatIdx - 1] - currentTimelineMs
                         if (prevDuration >= MIN_CALM_CUT_TIMELINE_MS) {
+                            nextBeatIdx--
+                            clipDuration = prevDuration
+                        }
+                    }
+                } else if (directorStyle == DirectorStyle.REFERENCE && isCalmSection && remainingTimelineMs > 2000L) {
+                    val refMinCalm = referenceProfile.minCalmCutTimelineMs
+                    val refMaxCalm = referenceProfile.maxCalmCutTimelineMs
+                    while (clipDuration < refMinCalm && nextBeatIdx < totalBeats - 1) {
+                        val candidateNext = beatTimestamps[nextBeatIdx + 1] - currentTimelineMs
+                        if (candidateNext > refMaxCalm && clipDuration >= minCutMs) {
+                            break
+                        }
+                        nextBeatIdx++
+                        clipDuration = candidateNext
+                    }
+                    if (clipDuration > refMaxCalm && nextBeatIdx > beatIdx) {
+                        val prevDuration = beatTimestamps[nextBeatIdx - 1] - currentTimelineMs
+                        if (prevDuration >= refMinCalm) {
                             nextBeatIdx--
                             clipDuration = prevDuration
                         }
@@ -556,8 +626,11 @@ class AiDirectorCore {
             val parentDuration = videos[parentIdx].durationMs
             val sceneFreshMs = getFreshUnseenMs(selectedSceneIdx)
 
+            val rampMinMotion = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.speedRampMinMotionScore else 0.35f
+            val rampProb = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.speedRampProbability else 0.35f
+
             // Speed-Ramp solo su scene ad alta energia e movimento effettivo
-            if (!isScarceFootage && isHighEnergy && !inFinalBurst && scene.motionScore >= 0.35f && (totalBeats - beatIdx > 4) && Random.nextFloat() < 0.35f) {
+            if (!isScarceFootage && isHighEnergy && !inFinalBurst && scene.motionScore >= rampMinMotion && (totalBeats - beatIdx > 4) && Random.nextFloat() < rampProb) {
                 val freshPeaksForRamp = scene.actionPeaks.filter { peak ->
                     val checkStart = (peak - 900L).coerceAtLeast(scene.rangeStartMs)
                     val checkEnd = (peak + 900L).coerceAtMost(scene.rangeEndMs)
@@ -612,7 +685,8 @@ class AiDirectorCore {
                 isVeryScarceFootage = isVeryScarceFootage,
                 hasActionPeaks = scene.actionPeaks.isNotEmpty(),
                 videoHasFreshScenes = sceneFreshMs >= minFreshThresholdMs,
-                cutCounter = cutCounter
+                cutCounter = cutCounter,
+                directorStyle = directorStyle
             )
 
             val maxTimelineAtSpeedMs = (parentDuration.toDouble() / chosenSpeed.toDouble()).toLong().coerceAtLeast(MIN_SOURCE_SPAN_MS)
@@ -623,7 +697,8 @@ class AiDirectorCore {
                     fittedBeatIdx--
                 }
                 val fittedDuration = beatTimestamps[fittedBeatIdx] - currentTimelineMs
-                clipDuration = if (fittedDuration in MIN_CUT_TIMELINE_MS..maxTimelineAtSpeedMs) {
+                val minFitMs = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.minCutTimelineMs else MIN_CUT_TIMELINE_MS
+                clipDuration = if (fittedDuration in minFitMs..maxTimelineAtSpeedMs) {
                     fittedDuration
                 } else {
                     maxTimelineAtSpeedMs
@@ -714,18 +789,30 @@ class AiDirectorCore {
 
                 val energyScore = when (section) {
                     MusicSection.DROP, MusicSection.CLIMAX -> {
-                        val weight = if (directorStyle == DirectorStyle.ADRENALINE) 0.85f else 0.70f
+                        val weight = when (directorStyle) {
+                            DirectorStyle.ADRENALINE -> 0.85f
+                            DirectorStyle.REFERENCE -> referenceProfile.highEnergyMotionWeight
+                            DirectorStyle.BALANCED -> 0.70f
+                        }
                         sceneMotionRank[idx] * weight
                     }
                     MusicSection.INTRO, MusicSection.BREAKDOWN -> {
-                        if (directorStyle == DirectorStyle.BALANCED) {
-                            val calmBonus = if (scene.isAliveCalm) 0.35f else 0f
-                            (1f - sceneMotionRank[idx]) * 0.85f + calmBonus
-                        } else {
-                            (1f - sceneMotionRank[idx]) * 0.45f
+                        when (directorStyle) {
+                            DirectorStyle.BALANCED -> {
+                                val calmBonus = if (scene.isAliveCalm) 0.35f else 0f
+                                (1f - sceneMotionRank[idx]) * 0.85f + calmBonus
+                            }
+                            DirectorStyle.REFERENCE -> {
+                                val calmBonus = if (scene.isAliveCalm) referenceProfile.calmAliveBonus else 0f
+                                (1f - sceneMotionRank[idx]) * referenceProfile.calmInverseMotionWeight + calmBonus
+                            }
+                            DirectorStyle.ADRENALINE -> (1f - sceneMotionRank[idx]) * 0.45f
                         }
                     }
-                    MusicSection.BUILDUP -> sceneMotionRank[idx] * 0.35f
+                    MusicSection.BUILDUP -> {
+                        val weight = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.buildupMotionWeight else 0.35f
+                        sceneMotionRank[idx] * weight
+                    }
                 }
 
                 energyScore + (freshFraction * 0.35f) - utilPenalty - deadPenalty - sameParentPenalty + (Random.nextFloat() * 0.06f)
@@ -743,7 +830,11 @@ class AiDirectorCore {
                 }
                 val freshFraction = (getFreshUnseenMs(idx).toFloat() / scene.durationMs.toFloat()).coerceIn(0f, 1f)
                 val deadPenalty = if (scene.isDeadStatic && hasNonDeadScenes) 0.40f else 0f
-                val calmPreference = if (!isHighEnergy && directorStyle == DirectorStyle.BALANCED && scene.isAliveCalm) 0.25f else 0f
+                val calmPreference = when {
+                    !isHighEnergy && directorStyle == DirectorStyle.BALANCED && scene.isAliveCalm -> 0.25f
+                    !isHighEnergy && directorStyle == DirectorStyle.REFERENCE && scene.isAliveCalm -> referenceProfile.calmAliveBonus
+                    else -> 0f
+                }
                 freshFraction * 0.6f + cooldownAgeBonus + calmPreference - deadPenalty
             }
         }
@@ -755,7 +846,12 @@ class AiDirectorCore {
             val tieBreaker = if (isHighEnergy) {
                 sceneMotionRank[idx] * 0.14f
             } else {
-                (1f - sceneMotionRank[idx]) * (if (directorStyle == DirectorStyle.BALANCED) 0.22f else 0.08f)
+                val calmWeight = when (directorStyle) {
+                    DirectorStyle.BALANCED -> 0.22f
+                    DirectorStyle.REFERENCE -> 0.18f
+                    DirectorStyle.ADRENALINE -> 0.08f
+                }
+                (1f - sceneMotionRank[idx]) * calmWeight
             }
             (-utilization * 1.6f) + tieBreaker - deadPenalty + (Random.nextFloat() * 0.06f)
         }
@@ -770,7 +866,8 @@ class AiDirectorCore {
         isVeryScarceFootage: Boolean,
         hasActionPeaks: Boolean,
         videoHasFreshScenes: Boolean,
-        cutCounter: Int
+        cutCounter: Int,
+        directorStyle: DirectorStyle = DirectorStyle.BALANCED
     ): Float {
         if (isVeryScarceFootage) {
             return when {
@@ -790,7 +887,8 @@ class AiDirectorCore {
             }
         }
 
-        if (isHighEnergy && !inFinalBurst && videoHasFreshScenes && hasActionPeaks && clipDurationMs >= 1300L && Random.nextFloat() < 0.22f) {
+        val slowMoProb = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.adaptiveSlowMoProbability else 0.22f
+        if (isHighEnergy && !inFinalBurst && videoHasFreshScenes && hasActionPeaks && clipDurationMs >= 1300L && Random.nextFloat() < slowMoProb) {
             return 0.60f
         }
 
