@@ -334,4 +334,76 @@ class AiDirectorSmartSubClipTest {
             rapidPlan.size > calmPlan.size
         )
     }
+
+    @Test
+    fun referenceMode_appliesFrequentSlowMotionEvenWithoutMlKitActionPeaksOnAbundantFootage() {
+        val rawClip1 = SharedVideoMetadata(
+            id = "raw_1",
+            durationMs = 15_000L,
+            motionScore = 0.24f,
+            actionPeaks = emptyList(),
+            motionTimeline = listOf(
+                MotionTimelineSample(2500L, 0.18f),
+                MotionTimelineSample(6000L, 0.29f),
+                MotionTimelineSample(9500L, 0.34f),
+                MotionTimelineSample(12500L, 0.20f)
+            )
+        )
+        val rawClip2 = SharedVideoMetadata(
+            id = "raw_2",
+            durationMs = 15_000L,
+            motionScore = 0.28f,
+            actionPeaks = emptyList(),
+            motionTimeline = listOf(
+                MotionTimelineSample(2500L, 0.22f),
+                MotionTimelineSample(6500L, 0.36f),
+                MotionTimelineSample(10500L, 0.30f),
+                MotionTimelineSample(13000L, 0.24f)
+            )
+        )
+        val rawClip3 = SharedVideoMetadata(
+            id = "raw_3",
+            durationMs = 15_000L,
+            motionScore = 0.32f,
+            actionPeaks = emptyList(),
+            motionTimeline = listOf(
+                MotionTimelineSample(3000L, 0.25f),
+                MotionTimelineSample(7000L, 0.40f),
+                MotionTimelineSample(11000L, 0.31f),
+                MotionTimelineSample(13500L, 0.22f)
+            )
+        )
+        val videos = listOf(rawClip1, rawClip2, rawClip3)
+        val targetSec = 25
+        val targetMs = targetSec * 1000L
+        val beats = OnsetAudioAnalyzerCore.generateRegularBeats(145.0, targetMs)
+        val energy = FloatArray((targetMs / OnsetAudioAnalyzerCore.ENERGY_BUCKET_MS).toInt()) { idx ->
+            when {
+                idx < 6 -> 0.55f
+                idx in 22..29 -> 0.35f
+                else -> 0.80f
+            }
+        }
+
+        val plan = AiDirectorCore().generateEditPlan(
+            videos = videos,
+            beatTimestamps = beats,
+            targetDurationSec = targetSec,
+            audioEnergyBuckets = energy,
+            effectiveBpm = 145,
+            directorStyle = DirectorStyle.REFERENCE
+        )
+
+        assertTrue("Il piano REFERENCE non deve essere vuoto", plan.isNotEmpty())
+        val totalTimelineMs = plan.sumOf { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() }
+        assertTrue(
+            "Durata timeline REFERENCE (${totalTimelineMs}ms) distante dal target (${targetMs}ms)",
+            abs(totalTimelineMs - targetMs) <= 200L
+        )
+        val slowMoSegments = plan.count { it.speed < 0.95 }
+        assertTrue(
+            "REFERENCE deve applicare frequentemente slow-motion anche su clip grezze senza actionPeaks ML Kit (trovati: $slowMoSegments)",
+            slowMoSegments >= 3
+        )
+    }
 }

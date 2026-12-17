@@ -13,14 +13,14 @@ android {
     // - Z (versionPatch): Incrementa (+1) solo per bug fix, correzioni e upgrade minori.
     val versionMajor = 3 // Incrementa SOLO per introduzione di nuove funzionalità (v3.0.0 Desktop Ubuntu & Windows + Multi-Platform OTA)
     val versionMinor = 4 // Incrementa per upgrade sostanziosi e più importanti (v3.4.0 DirectorStyle.REFERENCE + DOE Offline Analyzer)
-    val versionPatch = 0 // Incrementa per bug fix e upgrade minori
+    val versionPatch = 1 // Incrementa per bug fix e upgrade minori (v3.4.1 Sblocco Slow-Motion & Speed-Ramp su REFERENCE)
 
     defaultConfig {
         applicationId = "com.example.crossreel"
         minSdk = 35
         targetSdk = 37
-        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 30400 per v3.4.0
-        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v3.4.0"
+        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 30401 per v3.4.1
+        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v3.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -502,6 +502,8 @@ class AiDirectorCore(
         var hasEmittedCalmCut = false
         var msSinceLastCalmCut = 0L
         var consecutiveCalmCuts = 0
+        var lastCutWasSpeedRamp = false
+        var consecutiveSlowMoCuts = 0
 
         val sectionRhythmIdx = mutableMapOf<MusicSection, Int>()
         var currentSection: MusicSection? = null
@@ -628,22 +630,33 @@ class AiDirectorCore(
 
             val rampMinMotion = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.speedRampMinMotionScore else 0.35f
             val rampProb = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.speedRampProbability else 0.35f
+            val candidatePeaks = if (directorStyle == DirectorStyle.REFERENCE) {
+                resolveReferenceActionPeaks(scene)
+            } else {
+                scene.actionPeaks
+            }
+            val allowRampSequence = directorStyle != DirectorStyle.REFERENCE || !lastCutWasSpeedRamp
 
             // Speed-Ramp solo su scene ad alta energia e movimento effettivo
-            if (!isScarceFootage && isHighEnergy && !inFinalBurst && scene.motionScore >= rampMinMotion && (totalBeats - beatIdx > 4) && Random.nextFloat() < rampProb) {
-                val freshPeaksForRamp = scene.actionPeaks.filter { peak ->
+            if (!isScarceFootage && isHighEnergy && !inFinalBurst && allowRampSequence && scene.motionScore >= rampMinMotion && (totalBeats - beatIdx > 4) && Random.nextFloat() < rampProb) {
+                val freshPeaksForRamp = candidatePeaks.filter { peak ->
                     val checkStart = (peak - 900L).coerceAtLeast(scene.rangeStartMs)
                     val checkEnd = (peak + 900L).coerceAtMost(scene.rangeEndMs)
                     getWindowUsageStats(parentIdx, checkStart, checkEnd) < 0.25f
                 }
                 if (freshPeaksForRamp.isNotEmpty()) {
                     val peakMs = freshPeaksForRamp.random()
-                    val rampBeatIdx = minOf(beatIdx + 4, totalBeats - 1)
+                    var rampBeatIdx = minOf(beatIdx + 4, totalBeats - 1)
                     var rampClipDuration = beatTimestamps[rampBeatIdx] - currentTimelineMs
+                    if (directorStyle == DirectorStyle.REFERENCE && rampClipDuration < 1450L && rampBeatIdx < totalBeats - 1) {
+                        rampBeatIdx = minOf(beatIdx + 5, totalBeats - 1)
+                        rampClipDuration = beatTimestamps[rampBeatIdx] - currentTimelineMs
+                    }
                     if (currentTimelineMs + rampClipDuration > targetMs) {
                         rampClipDuration = targetMs - currentTimelineMs
                     }
-                    if (rampClipDuration >= 1600L && (rampClipDuration * 1.2f).toLong() <= parentDuration) {
+                    val minRampDurationMs = if (directorStyle == DirectorStyle.REFERENCE) 1350L else 1600L
+                    if (rampClipDuration >= minRampDurationMs && (rampClipDuration * 1.2f).toLong() <= parentDuration) {
                         val slowTimelineMs = (rampClipDuration * 0.5f).toLong()
                         val fastTimelineMs = rampClipDuration - slowTimelineMs
                         val slowVideoMs = maxOf(MIN_SOURCE_SPAN_MS, (slowTimelineMs * 0.4f).toLong())
@@ -664,6 +677,8 @@ class AiDirectorCore(
                             markSegmentUsed(parentIdx, selectedSceneIdx, rampStartMs, rampEndMs)
                             updateCooldown(recentSceneCooldownQueue, selectedSceneIdx, fullCooldownSize)
                             lastParentVideoIdx = parentIdx
+                            lastCutWasSpeedRamp = true
+                            consecutiveSlowMoCuts = 0
 
                             val actualRampTimelineMs = ((halfFastVideoMs / 2.0) * 2.0 + (slowVideoMs / 0.4)).roundToLong()
                             currentTimelineMs += actualRampTimelineMs
@@ -686,7 +701,9 @@ class AiDirectorCore(
                 hasActionPeaks = scene.actionPeaks.isNotEmpty(),
                 videoHasFreshScenes = sceneFreshMs >= minFreshThresholdMs,
                 cutCounter = cutCounter,
-                directorStyle = directorStyle
+                directorStyle = directorStyle,
+                isAliveScene = !scene.isDeadStatic,
+                consecutiveSlowMoCuts = consecutiveSlowMoCuts
             )
 
             val maxTimelineAtSpeedMs = (parentDuration.toDouble() / chosenSpeed.toDouble()).toLong().coerceAtLeast(MIN_SOURCE_SPAN_MS)
@@ -720,7 +737,13 @@ class AiDirectorCore(
                 sourceSpanMs = sourceSpanMs,
                 isHighEnergy = isHighEnergy,
                 lastStartMs = lastSceneStartMs[selectedSceneIdx],
-                getWindowUsageStats = ::getWindowUsageStats
+                getWindowUsageStats = ::getWindowUsageStats,
+                overridePeaks = candidatePeaks,
+                preferPeakCentering = if (directorStyle == DirectorStyle.REFERENCE) {
+                    isHighEnergy || chosenSpeed < 0.95f
+                } else {
+                    isHighEnergy
+                }
             )
             val actualStartMs = startMs.coerceIn(0L, (parentDuration - sourceSpanMs).coerceAtLeast(0L))
             val actualEndMs = (actualStartMs + sourceSpanMs).coerceAtMost(parentDuration)
@@ -729,6 +752,8 @@ class AiDirectorCore(
             markSegmentUsed(parentIdx, selectedSceneIdx, actualStartMs, actualEndMs)
             updateCooldown(recentSceneCooldownQueue, selectedSceneIdx, fullCooldownSize)
             lastParentVideoIdx = parentIdx
+            lastCutWasSpeedRamp = false
+            consecutiveSlowMoCuts = if (chosenSpeed < 0.95f) consecutiveSlowMoCuts + 1 else 0
 
             val actualTimelineAdvanceMs = ((actualEndMs - actualStartMs).toDouble() / chosenSpeed.toDouble())
                 .roundToLong()
@@ -857,6 +882,29 @@ class AiDirectorCore(
         }
     }
 
+    private fun resolveReferenceActionPeaks(scene: VirtualScene): List<Long> {
+        if (scene.actionPeaks.isNotEmpty()) return scene.actionPeaks
+        if (scene.isDeadStatic) return emptyList()
+
+        val minTime = scene.rangeStartMs + 200L
+        val maxTime = scene.rangeEndMs - 200L
+        if (maxTime > minTime) {
+            val timelinePeaks = scene.timelineSamples
+                .filter { it.timeMs in minTime..maxTime && it.score >= DEAD_MOTION_THRESHOLD * 2f }
+                .sortedByDescending { it.score }
+                .take(3)
+                .map { it.timeMs }
+                .sorted()
+            if (timelinePeaks.isNotEmpty()) return timelinePeaks
+        }
+
+        return if (scene.motionScore >= 0.12f && scene.durationMs >= 1200L) {
+            listOf((scene.rangeStartMs + scene.rangeEndMs) / 2L)
+        } else {
+            emptyList()
+        }
+    }
+
     private fun chooseAdaptiveSpeed(
         section: MusicSection,
         isHighEnergy: Boolean,
@@ -867,7 +915,9 @@ class AiDirectorCore(
         hasActionPeaks: Boolean,
         videoHasFreshScenes: Boolean,
         cutCounter: Int,
-        directorStyle: DirectorStyle = DirectorStyle.BALANCED
+        directorStyle: DirectorStyle = DirectorStyle.BALANCED,
+        isAliveScene: Boolean = true,
+        consecutiveSlowMoCuts: Int = 0
     ): Float {
         if (isVeryScarceFootage) {
             return when {
@@ -887,8 +937,41 @@ class AiDirectorCore(
             }
         }
 
-        val slowMoProb = if (directorStyle == DirectorStyle.REFERENCE) referenceProfile.adaptiveSlowMoProbability else 0.22f
-        if (isHighEnergy && !inFinalBurst && videoHasFreshScenes && hasActionPeaks && clipDurationMs >= 1300L && Random.nextFloat() < slowMoProb) {
+        if (directorStyle == DirectorStyle.REFERENCE) {
+            if (!isAliveScene || !videoHasFreshScenes || consecutiveSlowMoCuts >= 2 || referenceProfile.adaptiveSlowMoProbability <= 0f) {
+                return 1.0f
+            }
+            val slowSpeed = referenceProfile.slowMoSpeedFactor.coerceIn(0.35f, 0.85f)
+            return when (section) {
+                MusicSection.INTRO, MusicSection.BREAKDOWN -> {
+                    if (clipDurationMs >= 850L && Random.nextFloat() < referenceProfile.calmSlowMoProbability) {
+                        slowSpeed
+                    } else {
+                        1.0f
+                    }
+                }
+                MusicSection.BUILDUP -> {
+                    if (clipDurationMs >= 780L && Random.nextFloat() < (referenceProfile.calmSlowMoProbability * 0.75f)) {
+                        slowSpeed
+                    } else {
+                        1.0f
+                    }
+                }
+                MusicSection.DROP, MusicSection.CLIMAX -> {
+                    when {
+                        !inFinalBurst && clipDurationMs >= 720L && Random.nextFloat() < referenceProfile.adaptiveSlowMoProbability -> {
+                            if (clipDurationMs >= 1300L && hasActionPeaks) (slowSpeed - 0.05f).coerceAtLeast(0.45f) else slowSpeed
+                        }
+                        inFinalBurst && clipDurationMs >= 850L && Random.nextFloat() < (referenceProfile.adaptiveSlowMoProbability * 0.45f) -> {
+                            slowSpeed
+                        }
+                        else -> 1.0f
+                    }
+                }
+            }
+        }
+
+        if (isHighEnergy && !inFinalBurst && videoHasFreshScenes && hasActionPeaks && clipDurationMs >= 1300L && Random.nextFloat() < 0.22f) {
             return 0.60f
         }
 
@@ -901,7 +984,9 @@ class AiDirectorCore(
         sourceSpanMs: Long,
         isHighEnergy: Boolean,
         lastStartMs: Long,
-        getWindowUsageStats: (Int, Long, Long) -> Float
+        getWindowUsageStats: (Int, Long, Long) -> Float,
+        overridePeaks: List<Long> = scene.actionPeaks,
+        preferPeakCentering: Boolean = isHighEnergy
     ): Long {
         if (sourceSpanMs >= parentDurationMs) return 0L
 
@@ -918,8 +1003,8 @@ class AiDirectorCore(
         val maxValidStart = (rangeEnd - sourceSpanMs).coerceAtLeast(rangeStart)
         val parentIdx = scene.parentVideoIdx
 
-        if (isHighEnergy && scene.actionPeaks.isNotEmpty()) {
-            val freshPeakCandidates = scene.actionPeaks.mapNotNull { peak ->
+        if (preferPeakCentering && overridePeaks.isNotEmpty()) {
+            val freshPeakCandidates = overridePeaks.mapNotNull { peak ->
                 val candidateStart = (peak - sourceSpanMs / 2L).coerceIn(rangeStart, maxValidStart)
                 val avgUsage = getWindowUsageStats(parentIdx, candidateStart, candidateStart + sourceSpanMs)
                 if (avgUsage < 0.20f) Pair(candidateStart, avgUsage) else null

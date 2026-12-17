@@ -106,9 +106,11 @@ execution/.venv/bin/python execution/analyze_reference_reel.py \
     "buildupMotionWeight": 0.42,
     "calmInverseMotionWeight": 0.68,
     "calmAliveBonus": 0.25,
-    "speedRampMinMotionScore": 0.34,
-    "speedRampProbability": 0.40,
-    "adaptiveSlowMoProbability": 0.24
+    "speedRampMinMotionScore": 0.2,
+    "speedRampProbability": 0.42,
+    "adaptiveSlowMoProbability": 0.48,
+    "calmSlowMoProbability": 0.55,
+    "slowMoSpeedFactor": 0.55
   },
   "sources": [
     {

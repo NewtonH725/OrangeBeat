@@ -31,7 +31,7 @@ enum class DirectorStyle(
  * Placeholder calibrati di default aggiornabili deterministicamente dopo analisi di nuovi video reference.
  */
 data class ReferenceDirectorProfile(
-    val profileId: String = "crossfit-ref-26reels-v26",
+    val profileId: String = "crossfit-ref-26reels-v26-slowmo",
     val schemaVersion: String = "1.0",
     val introPattern: List<Int> = listOf(2, 4, 2, 4),
     val buildupPattern: List<Int> = listOf(2, 2, 2, 2, 4, 4),
@@ -54,9 +54,11 @@ data class ReferenceDirectorProfile(
     val buildupMotionWeight: Float = 0.612f,
     val calmInverseMotionWeight: Float = 0.463f,
     val calmAliveBonus: Float = 0.158f,
-    val speedRampMinMotionScore: Float = 0.454f,
-    val speedRampProbability: Float = 0.522f,
-    val adaptiveSlowMoProbability: Float = 0.25f
+    val speedRampMinMotionScore: Float = 0.20f,
+    val speedRampProbability: Float = 0.42f,
+    val adaptiveSlowMoProbability: Float = 0.48f,
+    val calmSlowMoProbability: Float = 0.55f,
+    val slowMoSpeedFactor: Float = 0.55f
 ) {
     companion object {
         val DEFAULT = ReferenceDirectorProfile()

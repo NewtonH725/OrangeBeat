@@ -396,7 +396,7 @@ def analyze_video_streaming(
         composite_cut_scores: list[tuple[int, float]] = []
 
         sad_consecutive_scores: list[float] = []
-        sad_stride_scores: list[float] = []
+        sad_stride_entries: list[tuple[int, int, float]] = []  # (prev_idx, frame_idx, sad)
 
         flow_frame_means: list[float] = []
         flow_frame_p90s: list[float] = []
@@ -464,7 +464,7 @@ def analyze_video_streaming(
                 stride_sad_prev_idx = frame_idx
             elif frame_idx - stride_sad_prev_idx >= sad_stride_frames:
                 sad_s = compute_motion_sad_64x64_pair(stride_sad_prev_rgb64, rgb64, device)
-                sad_stride_scores.append(sad_s)
+                sad_stride_entries.append((stride_sad_prev_idx, frame_idx, sad_s))
                 stride_sad_prev_rgb64 = rgb64
                 stride_sad_prev_idx = frame_idx
 
@@ -579,6 +579,11 @@ def analyze_video_streaming(
         if not intra_sad_consec:
             intra_sad_consec = sad_consecutive_scores
 
+        sad_stride_scores = [
+            s
+            for prev_i, cur_i, s in sad_stride_entries
+            if not any(prev_i < cf <= cur_i for cf in cut_frames)
+        ]
         all_sad_samples = sad_stride_scores if sad_stride_scores else intra_sad_consec
 
         # Shot intervals
@@ -631,7 +636,7 @@ def analyze_video_streaming(
         win_frames = max(3, int(round(0.25 * fps / flow_stride)))
         for k in range(len(boundaries_ms) - 1):
             s_ms, e_ms = boundaries_ms[k], boundaries_ms[k + 1]
-            if (e_ms - s_ms) < 900.0:
+            if (e_ms - s_ms) < 600.0:
                 continue
             long_shots += 1
             s_f = int(round(s_ms / frame_dt_ms)) + 1
@@ -644,9 +649,12 @@ def analyze_video_streaming(
                 ]
                 if sub_means and (max(sub_means) / max(min(sub_means), 0.15)) >= 2.2:
                     speed_ramp_shots += 1
-            if shot_flows:
+            if len(shot_flows) >= 2:
                 shot_f_mean = float(np.mean(shot_flows))
-                if 0.35 <= shot_f_mean <= 2.2 and float(np.std(shot_flows)) < 1.1:
+                flow_jerk_ratio = float(np.mean(np.abs(np.diff(shot_flows)))) / (shot_f_mean + 0.25)
+                if (0.35 <= shot_f_mean <= 2.2 and float(np.std(shot_flows)) < 1.1) or (
+                    0.30 <= shot_f_mean <= 8.5 and flow_jerk_ratio < 0.38
+                ):
                     slow_mo_shots += 1
 
         est_speed_ramp_prob = speed_ramp_shots / max(1, long_shots)
@@ -800,9 +808,10 @@ def synthesize_calibrated_profile(
     calm_inv_weight = round(max(0.35, min(0.90, 0.45 + med_calm * 0.55)), 3)
     calm_bonus = round(max(0.10, min(0.40, 0.15 + med_calm * 0.35)), 3)
 
-    speed_ramp_prob = round(max(0.10, min(0.65, max(0.22, med_ramp))), 3)
-    slow_mo_prob = round(max(0.08, min(0.45, max(0.18, med_slow))), 3)
-    speed_ramp_min_motion = round(max(0.25, min(0.50, 0.32 + med_sad * 0.15)), 3)
+    speed_ramp_prob = round(max(0.25, min(0.48, med_ramp * 0.80)), 3)
+    slow_mo_prob = round(max(0.35, min(0.58, max(0.42, med_slow * 1.15))), 3)
+    calm_slow_mo_prob = round(max(0.45, min(0.68, slow_mo_prob + 0.08)), 3)
+    speed_ramp_min_motion = round(max(0.18, min(0.28, 0.14 + med_sad * 0.08)), 3)
 
     return {
         "profileId": profile_id,
@@ -831,6 +840,8 @@ def synthesize_calibrated_profile(
         "speedRampMinMotionScore": speed_ramp_min_motion,
         "speedRampProbability": speed_ramp_prob,
         "adaptiveSlowMoProbability": slow_mo_prob,
+        "calmSlowMoProbability": calm_slow_mo_prob,
+        "slowMoSpeedFactor": 0.55,
     }
 
 

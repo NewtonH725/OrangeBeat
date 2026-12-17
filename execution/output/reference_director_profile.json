@@ -17,7 +17,7 @@
     "buffer_cleaned_verified": true
   },
   "calibrated_director_profile": {
-    "profileId": "crossfit-ref-26reels-v26",
+    "profileId": "crossfit-ref-26reels-v26-slowmo",
     "schemaVersion": "1.0",
     "introPattern": [
       2,
@@ -88,9 +88,11 @@
     "buildupMotionWeight": 0.612,
     "calmInverseMotionWeight": 0.463,
     "calmAliveBonus": 0.158,
-    "speedRampMinMotionScore": 0.454,
-    "speedRampProbability": 0.522,
-    "adaptiveSlowMoProbability": 0.25
+    "speedRampMinMotionScore": 0.2,
+    "speedRampProbability": 0.42,
+    "adaptiveSlowMoProbability": 0.48,
+    "calmSlowMoProbability": 0.55,
+    "slowMoSpeedFactor": 0.55
   },
   "sources": [
     {
