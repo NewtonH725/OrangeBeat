@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.crossreel.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -168,21 +171,91 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var savedVideoUri by remember { mutableStateOf<Uri?>(null) }
 
     val appContext = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentContext = LocalContext.current
+    val currentScope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
+
     var pendingUpdate by remember { mutableStateOf<AppUpdater.UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
+    var lastUpdateCheckMs by remember { mutableLongStateOf(0L) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadedMb by remember { mutableFloatStateOf(0f) }
+    var totalMb by remember { mutableFloatStateOf(0f) }
+    var downloadFailed by remember { mutableStateOf(false) }
+    var downloadAttempt by remember { mutableIntStateOf(0) }
+
+    suspend fun runUpdateCheck(force: Boolean) {
+        if (isCheckingUpdate || isDownloadingUpdate || showUpdateDialog) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastUpdateCheckMs < 60_000L) return
+        isCheckingUpdate = true
+        lastUpdateCheckMs = now
+        try {
+            val candidate = AppUpdater.checkForUpdate(appContext)
+            if (candidate != null && candidate.versionName != dismissedUpdateVersion) {
+                pendingUpdate = candidate
+                downloadFailed = false
+                showUpdateDialog = true
+            }
+        } finally {
+            isCheckingUpdate = false
+        }
+    }
 
     LaunchedEffect(Unit) {
-        val update = AppUpdater.checkAndDownloadUpdate(appContext)
-        if (update != null) {
-            pendingUpdate = update
-            showUpdateDialog = true
+        runUpdateCheck(force = true)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                currentScope.launch {
+                    runUpdateCheck(force = false)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(pendingUpdate?.versionName, showUpdateDialog, downloadAttempt) {
+        val update = pendingUpdate
+        if (showUpdateDialog && update != null && !update.isReady && !downloadFailed) {
+            isDownloadingUpdate = true
+            downloadProgress = 0f
+            downloadedMb = 0f
+            totalMb = (update.expectedBytes / (1024f * 1024f)).coerceAtLeast(0f)
+            val ok = AppUpdater.downloadUpdate(update) { downloaded, total ->
+                currentScope.launch(Dispatchers.Main) {
+                    downloadedMb = downloaded / (1024f * 1024f)
+                    if (total > 0L) {
+                        totalMb = total / (1024f * 1024f)
+                        downloadProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+            }
+            if (ok) {
+                pendingUpdate = update.copy(isReady = true)
+            } else {
+                downloadFailed = true
+            }
+            isDownloadingUpdate = false
         }
     }
 
     if (showUpdateDialog && pendingUpdate != null) {
         val update = pendingUpdate!!
         AlertDialog(
-            onDismissRequest = { showUpdateDialog = false },
+            onDismissRequest = {
+                dismissedUpdateVersion = update.versionName
+                showUpdateDialog = false
+            },
             containerColor = SurfaceContainerHigh,
             titleContentColor = Color.White,
             textContentColor = Color(0xFFDADADA),
@@ -193,10 +266,41 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "È stato scaricato automaticamente un aggiornamento dal repository ufficiale."
+                        text = when {
+                            update.isReady -> "Aggiornamento scaricato e pronto per l'installazione."
+                            downloadFailed -> "Download dell'aggiornamento non riuscito. Verifica la connessione e riprova."
+                            else -> "Download dell'aggiornamento dal repository ufficiale in corso..."
+                        }
                     )
+                    if (!update.isReady && !downloadFailed) {
+                        if (totalMb > 0f) {
+                            LinearProgressIndicator(
+                                progress = { downloadProgress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = FlameOrange,
+                                trackColor = Color(0xFF2E2E2E)
+                            )
+                            Text(
+                                text = String.format(
+                                    java.util.Locale.US,
+                                    "%.1f / %.1f MB (%d%%)",
+                                    downloadedMb,
+                                    totalMb,
+                                    (downloadProgress * 100f).toInt().coerceIn(0, 100)
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFDADADA)
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = FlameOrange,
+                                trackColor = Color(0xFF2E2E2E)
+                            )
+                        }
+                    }
                     Text(
                         text = "Versione attuale: ${BuildConfig.VERSION_NAME}\nNuova versione: ${update.versionName}\nFile: ${update.apkFileName}",
                         style = MaterialTheme.typography.bodySmall,
@@ -205,29 +309,54 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val launched = AppUpdater.installApk(appContext, update.apkFile)
-                        if (launched) {
-                            showUpdateDialog = false
+                when {
+                    update.isReady -> {
+                        Button(
+                            onClick = {
+                                val launched = AppUpdater.installApk(appContext, update.apkFile)
+                                if (launched) {
+                                    showUpdateDialog = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = FlameOrange)
+                        ) {
+                            Text("Installa", color = Color.White, fontWeight = FontWeight.Bold)
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = FlameOrange)
-                ) {
-                    Text("Installa", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    downloadFailed -> {
+                        Button(
+                            onClick = {
+                                downloadFailed = false
+                                downloadAttempt++
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = FlameOrange)
+                        ) {
+                            Text("Riprova", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    else -> {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            colors = ButtonDefaults.buttonColors(containerColor = FlameOrange)
+                        ) {
+                            Text("Download...", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showUpdateDialog = false }) {
+                TextButton(
+                    onClick = {
+                        dismissedUpdateVersion = update.versionName
+                        showUpdateDialog = false
+                    }
+                ) {
                     Text("Continua con la versione attuale", color = Color(0xFFB0B0B0))
                 }
             }
         )
     }
-
-    val currentContext = LocalContext.current
-    val currentScope = rememberCoroutineScope()
-    val scrollState = rememberScrollState()
 
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()

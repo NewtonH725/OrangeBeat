@@ -12,8 +12,11 @@ data class DesktopUpdateInfo(
     val versionName: String,
     val installerFileName: String,
     val installerFile: File,
+    val downloadUrl: String,
+    val expectedBytes: Long,
     val releaseNotes: String,
-    val platform: TargetPlatform
+    val platform: TargetPlatform,
+    val isReady: Boolean = false
 )
 
 /**
@@ -24,13 +27,12 @@ object DesktopAppUpdater {
 
     private const val MIN_VALID_INSTALLER_BYTES = 5L * 1024L * 1024L // 5 MB
 
-    suspend fun checkAndDownloadUpdate(): DesktopUpdateInfo? = withContext(Dispatchers.IO) {
+    private fun userAgentFor(platform: TargetPlatform): String =
+        if (platform == TargetPlatform.WINDOWS) "OrangeBeat-Windows-Client" else "OrangeBeat-Ubuntu-Client"
+
+    suspend fun checkForUpdate(): DesktopUpdateInfo? = withContext(Dispatchers.IO) {
         val platform = ReleaseUpdaterCore.detectDesktopPlatform()
-        val userAgent = if (platform == TargetPlatform.WINDOWS) {
-            "OrangeBeat-Windows-Client"
-        } else {
-            "OrangeBeat-Ubuntu-Client"
-        }
+        val userAgent = userAgentFor(platform)
 
         val updatesDir = DesktopPaths.getUpdatesDir()
         ReleaseUpdaterCore.cleanupOldUpdates(
@@ -40,10 +42,35 @@ object DesktopAppUpdater {
         )
 
         try {
-            val rawJson = ReleaseUpdaterCore.fetchLatestReleaseJsonText(userAgent) ?: return@withContext null
-            val releaseJson = JSONObject(rawJson)
-            val tagName = releaseJson.optString("tag_name", "").trim()
-            if (tagName.isEmpty()) return@withContext null
+            var tagName = ""
+            var notes = ""
+            var assets = emptyList<GitHubReleaseAsset>()
+
+            val rawJson = ReleaseUpdaterCore.fetchLatestReleaseJsonText(userAgent)
+            if (rawJson != null) {
+                val releaseJson = JSONObject(rawJson)
+                tagName = releaseJson.optString("tag_name", "").trim()
+                notes = releaseJson.optString("body", "").trim()
+                val assetsJson = releaseJson.optJSONArray("assets")
+                if (assetsJson != null) {
+                    assets = buildList {
+                        for (i in 0 until assetsJson.length()) {
+                            val obj = assetsJson.optJSONObject(i) ?: continue
+                            add(
+                                GitHubReleaseAsset(
+                                    name = obj.optString("name", ""),
+                                    downloadUrl = obj.optString("browser_download_url", ""),
+                                    sizeBytes = obj.optLong("size", 0L)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (tagName.isEmpty()) {
+                tagName = ReleaseUpdaterCore.fetchLatestTagViaWebRedirect(userAgent) ?: return@withContext null
+            }
 
             val normalizedLatest = ReleaseUpdaterCore.normalizeVersion(tagName)
             val normalizedCurrent = ReleaseUpdaterCore.normalizeVersion(DesktopBuildConfig.VERSION_NAME)
@@ -52,18 +79,8 @@ object DesktopAppUpdater {
                 return@withContext null
             }
 
-            val assetsJson = releaseJson.optJSONArray("assets") ?: return@withContext null
-            val assets = buildList {
-                for (i in 0 until assetsJson.length()) {
-                    val obj = assetsJson.optJSONObject(i) ?: continue
-                    add(
-                        GitHubReleaseAsset(
-                            name = obj.optString("name", ""),
-                            downloadUrl = obj.optString("browser_download_url", ""),
-                            sizeBytes = obj.optLong("size", 0L)
-                        )
-                    )
-                }
+            if (assets.isEmpty()) {
+                assets = ReleaseUpdaterCore.buildFallbackAssets(normalizedLatest)
             }
 
             val selectedAsset = ReleaseUpdaterCore.selectAssetForPlatform(
@@ -80,27 +97,47 @@ object DesktopAppUpdater {
 
             updatesDir.mkdirs()
             val targetInstaller = File(updatesDir, finalFileName)
-
-            if (!targetInstaller.exists() || targetInstaller.length() < MIN_VALID_INSTALLER_BYTES) {
-                val downloaded = ReleaseUpdaterCore.downloadFileAtomically(
-                    downloadUrl = selectedAsset.downloadUrl,
-                    targetFile = targetInstaller,
-                    minValidBytes = MIN_VALID_INSTALLER_BYTES,
-                    userAgent = userAgent
-                )
-                if (!downloaded) return@withContext null
-            }
+            val alreadyReady = targetInstaller.exists() && targetInstaller.length() >= MIN_VALID_INSTALLER_BYTES
 
             return@withContext DesktopUpdateInfo(
                 versionName = normalizedLatest,
                 installerFileName = finalFileName,
                 installerFile = targetInstaller,
-                releaseNotes = releaseJson.optString("body", "").trim(),
-                platform = platform
+                downloadUrl = selectedAsset.downloadUrl,
+                expectedBytes = selectedAsset.sizeBytes,
+                releaseNotes = notes,
+                platform = platform,
+                isReady = alreadyReady
             )
         } catch (_: Exception) {
             return@withContext null
         }
+    }
+
+    suspend fun downloadUpdate(
+        update: DesktopUpdateInfo,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (update.installerFile.exists() && update.installerFile.length() >= MIN_VALID_INSTALLER_BYTES) {
+            val len = update.installerFile.length()
+            onProgress(len, len)
+            return@withContext true
+        }
+        ReleaseUpdaterCore.downloadFileAtomically(
+            downloadUrl = update.downloadUrl,
+            targetFile = update.installerFile,
+            minValidBytes = MIN_VALID_INSTALLER_BYTES,
+            userAgent = userAgentFor(update.platform),
+            expectedTotalBytes = update.expectedBytes,
+            onProgress = onProgress
+        )
+    }
+
+    suspend fun checkAndDownloadUpdate(): DesktopUpdateInfo? {
+        val candidate = checkForUpdate() ?: return null
+        if (candidate.isReady) return candidate
+        val ok = downloadUpdate(candidate) { _, _ -> }
+        return if (ok) candidate.copy(isReady = true) else null
     }
 
     fun launchInstaller(update: DesktopUpdateInfo): Boolean {

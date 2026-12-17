@@ -36,6 +36,8 @@ data class GitHubLatestRelease(
 object ReleaseUpdaterCore {
 
     const val RELEASES_LATEST_URL = "https://api.github.com/repos/NewtonH725/OrangeBeat/releases/latest"
+    const val RELEASES_WEB_LATEST_URL = "https://github.com/NewtonH725/OrangeBeat/releases/latest"
+    const val RELEASES_DOWNLOAD_BASE_URL = "https://github.com/NewtonH725/OrangeBeat/releases/download"
 
     fun detectDesktopPlatform(): TargetPlatform {
         val os = (System.getProperty("os.name") ?: "").lowercase(Locale.ROOT)
@@ -106,6 +108,70 @@ object ReleaseUpdaterCore {
         return "OrangeBeat-$normalizedVersion-${platform.platformSuffix}$ext"
     }
 
+    fun extractTagFromLatestRedirectUrl(locationUrl: String?): String? {
+        if (locationUrl.isNullOrBlank()) return null
+        val marker = "/releases/tag/"
+        val idx = locationUrl.indexOf(marker, ignoreCase = true)
+        if (idx < 0) return null
+        val rawTag = locationUrl
+            .substring(idx + marker.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim('/')
+            .trim()
+        return rawTag.takeIf { it.isNotEmpty() }
+    }
+
+    fun buildFallbackAssets(normalizedVersion: String): List<GitHubReleaseAsset> {
+        val ver = normalizeVersion(normalizedVersion)
+        return listOf(
+            GitHubReleaseAsset(
+                name = "OrangeBeat-$ver-android.apk",
+                downloadUrl = "$RELEASES_DOWNLOAD_BASE_URL/$ver/OrangeBeat-$ver-android.apk",
+                sizeBytes = 0L
+            ),
+            GitHubReleaseAsset(
+                name = "OrangeBeat-$ver-ubuntu-amd64.deb",
+                downloadUrl = "$RELEASES_DOWNLOAD_BASE_URL/$ver/OrangeBeat-$ver-ubuntu-amd64.deb",
+                sizeBytes = 0L
+            ),
+            GitHubReleaseAsset(
+                name = "OrangeBeat-$ver-windows-x64.exe",
+                downloadUrl = "$RELEASES_DOWNLOAD_BASE_URL/$ver/OrangeBeat-$ver-windows-x64.exe",
+                sizeBytes = 0L
+            )
+        )
+    }
+
+    fun fetchLatestTagViaWebRedirect(userAgent: String): String? {
+        for (method in listOf("HEAD", "GET")) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(RELEASES_WEB_LATEST_URL).openConnection() as HttpURLConnection).apply {
+                    useCaches = false
+                    connectTimeout = 5000
+                    readTimeout = 8000
+                    requestMethod = method
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", userAgent)
+                }
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    val tag = extractTagFromLatestRedirectUrl(connection.getHeaderField("Location"))
+                    if (tag != null) return tag
+                } else if (code == HttpURLConnection.HTTP_OK) {
+                    val tag = extractTagFromLatestRedirectUrl(connection.url?.toString())
+                    if (tag != null) return tag
+                }
+            } catch (_: Exception) {
+                // Prova metodo successivo o fallback
+            } finally {
+                connection?.disconnect()
+            }
+        }
+        return null
+    }
+
     fun fetchLatestReleaseJsonText(userAgent: String): String? {
         val url = URL(RELEASES_LATEST_URL)
         val connection = (url.openConnection() as HttpURLConnection).apply {
@@ -132,27 +198,65 @@ object ReleaseUpdaterCore {
         downloadUrl: String,
         targetFile: File,
         minValidBytes: Long,
-        userAgent: String
+        userAgent: String,
+        expectedTotalBytes: Long = -1L,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): Boolean {
         val tempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
         var connection: HttpURLConnection? = null
         try {
-            val url = URL(downloadUrl)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                useCaches = false
-                connectTimeout = 8000
-                readTimeout = 90000
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", userAgent)
-            }
-
-            if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                connection.inputStream.use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        input.copyTo(output)
+            var currentUrl = downloadUrl
+            var redirectCount = 0
+            while (true) {
+                connection?.disconnect()
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    useCaches = false
+                    connectTimeout = 8000
+                    readTimeout = 90000
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", userAgent)
+                }
+                connection = conn
+                val code = conn.responseCode
+                if (code in 300..399 && redirectCount < 6) {
+                    val nextLocation = conn.getHeaderField("Location")
+                    if (!nextLocation.isNullOrBlank()) {
+                        currentUrl = URL(URL(currentUrl), nextLocation).toString()
+                        redirectCount++
+                        continue
                     }
                 }
+                break
+            }
+
+            val activeConnection = connection ?: return false
+            if (activeConnection.responseCode == HttpURLConnection.HTTP_OK) {
+                val totalBytes = activeConnection.contentLengthLong.takeIf { it > 0L } ?: expectedTotalBytes
+                val buffer = ByteArray(32 * 1024)
+                var downloaded = 0L
+                var lastEmitMs = 0L
+                onProgress?.invoke(0L, totalBytes)
+
+                activeConnection.inputStream.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            if (onProgress != null) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmitMs >= 150L) {
+                                    lastEmitMs = now
+                                    onProgress.invoke(downloaded, totalBytes)
+                                }
+                            }
+                        }
+                    }
+                }
+                onProgress?.invoke(downloaded, totalBytes.takeIf { it > 0L } ?: downloaded)
+
                 if (tempFile.length() >= minValidBytes) {
                     if (targetFile.exists()) targetFile.delete()
                     return tempFile.renameTo(targetFile)

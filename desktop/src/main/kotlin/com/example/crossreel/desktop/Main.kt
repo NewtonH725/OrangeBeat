@@ -167,15 +167,44 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
 
     var pendingUpdate by remember { mutableStateOf<DesktopUpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadedMb by remember { mutableFloatStateOf(0f) }
+    var totalMb by remember { mutableFloatStateOf(0f) }
+    var downloadFailed by remember { mutableStateOf(false) }
+    var downloadAttempt by remember { mutableIntStateOf(0) }
 
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
     LaunchedEffect(Unit) {
-        val update = DesktopAppUpdater.checkAndDownloadUpdate()
-        if (update != null) {
-            pendingUpdate = update
+        val candidate = DesktopAppUpdater.checkForUpdate()
+        if (candidate != null) {
+            pendingUpdate = candidate
+            downloadFailed = false
             showUpdateDialog = true
+        }
+    }
+
+    LaunchedEffect(pendingUpdate?.versionName, showUpdateDialog, downloadAttempt) {
+        val update = pendingUpdate
+        if (showUpdateDialog && update != null && !update.isReady && !downloadFailed) {
+            downloadProgress = 0f
+            downloadedMb = 0f
+            totalMb = (update.expectedBytes / (1024f * 1024f)).coerceAtLeast(0f)
+            val ok = DesktopAppUpdater.downloadUpdate(update) { downloaded, total ->
+                scope.launch(Dispatchers.Main) {
+                    downloadedMb = downloaded / (1024f * 1024f)
+                    if (total > 0L) {
+                        totalMb = total / (1024f * 1024f)
+                        downloadProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+            }
+            if (ok) {
+                pendingUpdate = update.copy(isReady = true)
+            } else {
+                downloadFailed = true
+            }
         }
     }
 
@@ -193,8 +222,41 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("È stato scaricato automaticamente l'aggiornamento da GitHub Releases.")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = when {
+                            update.isReady -> "Aggiornamento scaricato e pronto per l'installazione."
+                            downloadFailed -> "Download dell'aggiornamento non riuscito. Verifica la connessione e riprova."
+                            else -> "Download dell'aggiornamento da GitHub Releases in corso..."
+                        }
+                    )
+                    if (!update.isReady && !downloadFailed) {
+                        if (totalMb > 0f) {
+                            LinearProgressIndicator(
+                                progress = { downloadProgress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = FlameOrange,
+                                trackColor = Color(0xFF2E2E2E)
+                            )
+                            Text(
+                                text = String.format(
+                                    java.util.Locale.US,
+                                    "%.1f / %.1f MB (%d%%)",
+                                    downloadedMb,
+                                    totalMb,
+                                    (downloadProgress * 100f).toInt().coerceIn(0, 100)
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFDADADA)
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = FlameOrange,
+                                trackColor = Color(0xFF2E2E2E)
+                            )
+                        }
+                    }
                     Text(
                         text = "Versione attuale: ${DesktopBuildConfig.VERSION_NAME}\nNuova versione: ${update.versionName}\nFile: ${update.installerFileName}",
                         style = MaterialTheme.typography.bodySmall,
@@ -203,19 +265,43 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val launched = DesktopAppUpdater.launchInstaller(update)
-                        if (launched) {
-                            showUpdateDialog = false
-                            if (update.platform == TargetPlatform.WINDOWS) {
-                                onRequestExit()
-                            }
+                when {
+                    update.isReady -> {
+                        Button(
+                            onClick = {
+                                val launched = DesktopAppUpdater.launchInstaller(update)
+                                if (launched) {
+                                    showUpdateDialog = false
+                                    if (update.platform == TargetPlatform.WINDOWS) {
+                                        onRequestExit()
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = FlameOrange)
+                        ) {
+                            Text("Installa", color = Color.White, fontWeight = FontWeight.Bold)
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = FlameOrange)
-                ) {
-                    Text("Installa", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    downloadFailed -> {
+                        Button(
+                            onClick = {
+                                downloadFailed = false
+                                downloadAttempt++
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = FlameOrange)
+                        ) {
+                            Text("Riprova", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    else -> {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            colors = ButtonDefaults.buttonColors(containerColor = FlameOrange)
+                        ) {
+                            Text("Download...", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             },
             dismissButton = {
