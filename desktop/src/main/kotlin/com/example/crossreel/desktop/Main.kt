@@ -167,6 +167,7 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
 
     var pendingUpdate by remember { mutableStateOf<DesktopUpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showShootingGuide by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
     var downloadedMb by remember { mutableFloatStateOf(0f) }
     var totalMb by remember { mutableFloatStateOf(0f) }
@@ -456,10 +457,119 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                     Text(
                         text = if (selectedVideos.isEmpty()) "Nessuna clip selezionata" else "${selectedVideos.size} clip (${totalUsableSourceMs / 1000}s utili)",
                         color = TextSecondary,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f)
                     )
+
+                    OutlinedButton(
+                        onClick = { showShootingGuide = true },
+                        border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(ShootingGuideCore.BUTTON_LABEL_SHORT, color = FlameOrange, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
                 }
             }
+        }
+
+        if (showShootingGuide) {
+            val guideScroll = rememberScrollState()
+            AlertDialog(
+                onDismissRequest = { showShootingGuide = false },
+                containerColor = SurfaceContainerHigh,
+                titleContentColor = Color.White,
+                textContentColor = Color(0xFFDADADA),
+                modifier = Modifier.widthIn(max = 640.dp),
+                title = {
+                    Text(
+                        text = ShootingGuideCore.SHEET_TITLE,
+                        fontWeight = FontWeight.Black
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 480.dp)
+                            .verticalScroll(guideScroll),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = ShootingGuideCore.SHEET_SUBTITLE,
+                            color = TextSecondary,
+                            fontSize = 13.sp
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(ShootingGuideCore.QUICK_SPECS) { spec ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = PrimaryContainerColor,
+                                    border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = spec,
+                                        color = FlameOrange,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SurfaceContainer,
+                            border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = ShootingGuideCore.AI_SHIELD_NOTE,
+                                color = Color(0xFFFFD8C2),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                        Text("✅ COSA FARE", color = Color(0xFF4CAF50), fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        ShootingGuideCore.DO_TIPS.forEach { tip ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SurfaceContainer,
+                                border = BorderStroke(1.dp, OutlineVariantColor),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(tip.badge, color = Color(0xFF4CAF50), fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                    Text(tip.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text(tip.description, color = TextSecondary, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        Text("❌ COSA EVITARE", color = Color(0xFFFF7043), fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        ShootingGuideCore.DONT_TIPS.forEach { tip ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SurfaceContainer,
+                                border = BorderStroke(1.dp, OutlineVariantColor),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(tip.badge, color = Color(0xFFFF7043), fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                    Text(tip.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text(tip.description, color = TextSecondary, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showShootingGuide = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = FlameOrange)
+                    ) {
+                        Text("Ho capito", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))

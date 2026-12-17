@@ -4,7 +4,8 @@ import kotlin.math.abs
 
 data class MotionTimelineSample(
     val timeMs: Long,
-    val score: Float
+    val score: Float,
+    val panUniformity: Float = 0f
 )
 
 /**
@@ -67,9 +68,15 @@ object MotionSadCore {
         val samples = ArrayList<MotionTimelineSample>(rgbFrames.size - 1)
         val blockDiffs = DoubleArray(TOTAL_BLOCKS)
         for (i in 0 until rgbFrames.size - 1) {
-            val activeMean = computePairActiveMeanRgb24(rgbFrames[i], rgbFrames[i + 1], blockDiffs) ?: continue
+            val metrics = computePairMetricsRgb24(rgbFrames[i], rgbFrames[i + 1], blockDiffs) ?: continue
             val midTimeMs = (timestampsMs[i] + timestampsMs[i + 1]) / 2L
-            samples.add(MotionTimelineSample(timeMs = midTimeMs, score = normalizeActiveMean(activeMean)))
+            samples.add(
+                MotionTimelineSample(
+                    timeMs = midTimeMs,
+                    score = normalizeActiveMean(metrics.first),
+                    panUniformity = metrics.second
+                )
+            )
         }
         return samples
     }
@@ -82,9 +89,15 @@ object MotionSadCore {
         val samples = ArrayList<MotionTimelineSample>(argbFrames.size - 1)
         val blockDiffs = DoubleArray(TOTAL_BLOCKS)
         for (i in 0 until argbFrames.size - 1) {
-            val activeMean = computePairActiveMeanArgb(argbFrames[i], argbFrames[i + 1], blockDiffs) ?: continue
+            val metrics = computePairMetricsArgb(argbFrames[i], argbFrames[i + 1], blockDiffs) ?: continue
             val midTimeMs = (timestampsMs[i] + timestampsMs[i + 1]) / 2L
-            samples.add(MotionTimelineSample(timeMs = midTimeMs, score = normalizeActiveMean(activeMean)))
+            samples.add(
+                MotionTimelineSample(
+                    timeMs = midTimeMs,
+                    score = normalizeActiveMean(metrics.first),
+                    panUniformity = metrics.second
+                )
+            )
         }
         return samples
     }
@@ -93,7 +106,13 @@ object MotionSadCore {
         f1: ByteArray,
         f2: ByteArray,
         blockDiffs: DoubleArray
-    ): Double? {
+    ): Double? = computePairMetricsRgb24(f1, f2, blockDiffs)?.first
+
+    private fun computePairMetricsRgb24(
+        f1: ByteArray,
+        f2: ByteArray,
+        blockDiffs: DoubleArray
+    ): Pair<Double, Float>? {
         if (f1.size < FRAME_RGB_BYTES || f2.size < FRAME_RGB_BYTES) return null
         blockDiffs.fill(0.0)
         for (y in 0 until FRAME_HEIGHT) {
@@ -108,14 +127,20 @@ object MotionSadCore {
                 blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
             }
         }
-        return averageTopActiveBlocks(blockDiffs)
+        return computePairMetricsFromBlocks(blockDiffs)
     }
 
     private fun computePairActiveMeanArgb(
         f1: IntArray,
         f2: IntArray,
         blockDiffs: DoubleArray
-    ): Double? {
+    ): Double? = computePairMetricsArgb(f1, f2, blockDiffs)?.first
+
+    private fun computePairMetricsArgb(
+        f1: IntArray,
+        f2: IntArray,
+        blockDiffs: DoubleArray
+    ): Pair<Double, Float>? {
         val pixelCount = FRAME_WIDTH * FRAME_HEIGHT
         if (f1.size < pixelCount || f2.size < pixelCount) return null
         blockDiffs.fill(0.0)
@@ -133,10 +158,10 @@ object MotionSadCore {
                 blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
             }
         }
-        return averageTopActiveBlocks(blockDiffs)
+        return computePairMetricsFromBlocks(blockDiffs)
     }
 
-    private fun averageTopActiveBlocks(blockDiffs: DoubleArray): Double {
+    private fun computePairMetricsFromBlocks(blockDiffs: DoubleArray): Pair<Double, Float> {
         for (b in 0 until TOTAL_BLOCKS) {
             blockDiffs[b] /= (PIXELS_PER_BLOCK * 3.0)
         }
@@ -145,7 +170,15 @@ object MotionSadCore {
         for (b in (TOTAL_BLOCKS - TOP_ACTIVE_BLOCKS) until TOTAL_BLOCKS) {
             topSum += blockDiffs[b]
         }
-        return topSum / TOP_ACTIVE_BLOCKS
+        val topMean = topSum / TOP_ACTIVE_BLOCKS
+
+        var lowerMidSum = 0.0
+        for (b in 8 until 32) {
+            lowerMidSum += blockDiffs[b]
+        }
+        val lowerMidMean = lowerMidSum / 24.0
+        val uniformity = if (topMean > 8.0) (lowerMidMean / topMean).toFloat().coerceIn(0f, 1f) else 0f
+        return Pair(topMean, uniformity)
     }
 
     private fun normalizeActiveMean(activeMean: Double): Float =

@@ -17,10 +17,33 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
-suspend fun findActionPeaks(context: Context, videoUri: Uri, durationMs: Long): List<Long> = withContext(Dispatchers.IO) {
+data class PoseAnalysisResult(
+    val actionPeaksMs: List<Long>,
+    val subjectTimestampsMs: List<Long>,
+    val sampledTimestampsMs: List<Long>
+)
+
+private val CORE_SUBJECT_LANDMARKS = intArrayOf(
+    PoseLandmark.NOSE,
+    PoseLandmark.LEFT_SHOULDER,
+    PoseLandmark.RIGHT_SHOULDER,
+    PoseLandmark.LEFT_HIP,
+    PoseLandmark.RIGHT_HIP,
+    PoseLandmark.LEFT_WRIST,
+    PoseLandmark.RIGHT_WRIST,
+    PoseLandmark.LEFT_KNEE,
+    PoseLandmark.RIGHT_KNEE,
+    PoseLandmark.LEFT_ANKLE,
+    PoseLandmark.RIGHT_ANKLE
+)
+
+suspend fun findActionPeaks(context: Context, videoUri: Uri, durationMs: Long): List<Long> =
+    analyzePoseAndSubject(context, videoUri, durationMs).actionPeaksMs
+
+suspend fun analyzePoseAndSubject(context: Context, videoUri: Uri, durationMs: Long): PoseAnalysisResult = withContext(Dispatchers.IO) {
     val retriever = MediaMetadataRetriever()
     try {
-        if (durationMs <= 0L) return@withContext emptyList()
+        if (durationMs <= 0L) return@withContext PoseAnalysisResult(emptyList(), emptyList(), emptyList())
         retriever.setDataSource(context, videoUri)
         
         // Campionamento adattivo alla durata (10..20 frame) per coprire anche clip lunghe da 40s+
@@ -34,6 +57,8 @@ suspend fun findActionPeaks(context: Context, videoUri: Uri, durationMs: Long): 
         
         try {
             val frameData = mutableListOf<Pair<Long, Float>>()
+            val subjectTimestamps = mutableListOf<Long>()
+            val sampledTimestamps = mutableListOf<Long>()
             
             for (i in 1..numFrames) {
                 val timeMs = i * intervalMs
@@ -45,18 +70,30 @@ suspend fun findActionPeaks(context: Context, videoUri: Uri, durationMs: Long): 
                 try {
                     val image = InputImage.fromBitmap(bitmap, 0)
                     val pose = processPose(poseDetector, image)
+                    sampledTimestamps.add(timeMs)
+
+                    var confidentLandmarks = 0
+                    for (landmarkType in CORE_SUBJECT_LANDMARKS) {
+                        val lm = pose.getPoseLandmark(landmarkType)
+                        if (lm != null && lm.inFrameLikelihood >= 0.50f) {
+                            confidentLandmarks++
+                        }
+                    }
+                    if (confidentLandmarks >= 2) {
+                        subjectTimestamps.add(timeMs)
+                    }
                     
                     // Track the vertical (Y) coordinate of the hips (or shoulders)
                     val leftHip = pose.getPoseLandmark(PoseLandmark.LEFT_HIP)
                     val rightHip = pose.getPoseLandmark(PoseLandmark.RIGHT_HIP)
                     
-                    if (leftHip != null && rightHip != null) {
+                    if (leftHip != null && rightHip != null && leftHip.inFrameLikelihood >= 0.45f && rightHip.inFrameLikelihood >= 0.45f) {
                         val avgY = (leftHip.position.y + rightHip.position.y) / 2f
                         frameData.add(Pair(timeMs, avgY))
                     } else {
                         val leftShoulder = pose.getPoseLandmark(PoseLandmark.LEFT_SHOULDER)
                         val rightShoulder = pose.getPoseLandmark(PoseLandmark.RIGHT_SHOULDER)
-                        if (leftShoulder != null && rightShoulder != null) {
+                        if (leftShoulder != null && rightShoulder != null && leftShoulder.inFrameLikelihood >= 0.45f && rightShoulder.inFrameLikelihood >= 0.45f) {
                             val avgY = (leftShoulder.position.y + rightShoulder.position.y) / 2f
                             frameData.add(Pair(timeMs, avgY))
                         }
@@ -91,7 +128,11 @@ suspend fun findActionPeaks(context: Context, videoUri: Uri, durationMs: Long): 
                 }
             }
             
-            return@withContext peaks
+            return@withContext PoseAnalysisResult(
+                actionPeaksMs = peaks,
+                subjectTimestampsMs = subjectTimestamps,
+                sampledTimestampsMs = sampledTimestamps
+            )
         } finally {
             poseDetector.close()
         }

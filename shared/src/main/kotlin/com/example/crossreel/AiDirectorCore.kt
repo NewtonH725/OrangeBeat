@@ -18,7 +18,9 @@ data class SharedVideoMetadata(
     val durationMs: Long,
     val motionScore: Float = 0f,
     val actionPeaks: List<Long> = emptyList(),
-    val motionTimeline: List<MotionTimelineSample> = emptyList()
+    val motionTimeline: List<MotionTimelineSample> = emptyList(),
+    val subjectPresenceTimestampsMs: List<Long>? = null,
+    val poseSampledTimestampsMs: List<Long>? = null
 )
 
 class AiDirectorCore(
@@ -90,9 +92,13 @@ class AiDirectorCore(
         val isDeadStatic: Boolean,
         val isAliveCalm: Boolean,
         val actionPeaks: List<Long>,
-        val timelineSamples: List<MotionTimelineSample>
+        val timelineSamples: List<MotionTimelineSample>,
+        val isSubjectlessShake: Boolean = false,
+        val subjectTimestampsMs: List<Long> = emptyList(),
+        val noSubjectTimestampsMs: List<Long> = emptyList()
     ) {
         val durationMs: Long get() = (rangeEndMs - rangeStartMs).coerceAtLeast(1L)
+        val isAvoidableError: Boolean get() = isDeadStatic || isSubjectlessShake
     }
 
     private fun buildVirtualScenes(videos: List<SharedVideoMetadata>): List<VirtualScene> {
@@ -103,6 +109,8 @@ class AiDirectorCore(
             val bounds = computeUsableBounds(video.durationMs)
             val usableSpan = (bounds.last - bounds.first).coerceAtLeast(1L)
             val sortedTimeline = video.motionTimeline.sortedBy { it.timeMs }
+            val poseSampledAll = video.poseSampledTimestampsMs?.sorted().orEmpty()
+            val subjectSet = video.subjectPresenceTimestampsMs.orEmpty().toSet()
 
             val subRanges: List<LongRange> = if (video.durationMs <= LONG_CLIP_THRESHOLD_MS || usableSpan < MIN_VIRTUAL_SCENE_MS * 2L) {
                 listOf(bounds)
@@ -114,16 +122,62 @@ class AiDirectorCore(
                 val rStart = range.first
                 val rEnd = range.last.coerceAtLeast(rStart + 1L)
                 val samplesInScene = sortedTimeline.filter { it.timeMs in rStart..rEnd }
-                val localScore = computeLocalMotionScore(
+                val rawLocalScore = computeLocalMotionScore(
                     samplesInScene = samplesInScene,
                     fullTimeline = sortedTimeline,
                     centerMs = (rStart + rEnd) / 2L,
                     fallbackScore = video.motionScore
                 )
-                val localPeaks = if (localScore < 0.32f) {
+
+                val subjectInScene: List<Long>
+                val noSubjectInScene: List<Long>
+                val isSubjectlessShake: Boolean
+
+                if (poseSampledAll.isNotEmpty()) {
+                    val sampledInScene = poseSampledAll.filter { it in rStart..rEnd }
+                    subjectInScene = sampledInScene.filter { it in subjectSet }
+                    noSubjectInScene = sampledInScene.filter { it !in subjectSet }
+                    isSubjectlessShake = sampledInScene.size >= 2 && subjectInScene.isEmpty() && rawLocalScore >= 0.18f
+                } else {
+                    val meanUniformity = if (samplesInScene.isNotEmpty()) {
+                        samplesInScene.map { it.panUniformity }.average().toFloat()
+                    } else {
+                        0f
+                    }
+                    isSubjectlessShake = samplesInScene.size >= 2 && rawLocalScore >= 0.68f && meanUniformity >= 0.84f
+                    noSubjectInScene = samplesInScene.filter { it.score >= 0.68f && it.panUniformity >= 0.85f }.map { it.timeMs }
+                    subjectInScene = samplesInScene.filter { !(it.score >= 0.68f && it.panUniformity >= 0.85f) }.map { it.timeMs }
+                }
+
+                val effectiveLocalScore = if (subjectInScene.isNotEmpty() && noSubjectInScene.isNotEmpty() && samplesInScene.isNotEmpty()) {
+                    val cleanSamples = samplesInScene.filter { sample ->
+                        !isSampleInNoSubjectZone(sample.timeMs, subjectInScene, noSubjectInScene)
+                    }
+                    if (cleanSamples.isNotEmpty()) {
+                        computeLocalMotionScore(
+                            samplesInScene = cleanSamples,
+                            fullTimeline = sortedTimeline,
+                            centerMs = (rStart + rEnd) / 2L,
+                            fallbackScore = rawLocalScore
+                        )
+                    } else {
+                        rawLocalScore
+                    }
+                } else {
+                    rawLocalScore
+                }
+
+                val rawPeaks = if (effectiveLocalScore < 0.32f) {
                     emptyList()
                 } else {
                     video.actionPeaks.filter { it in (rStart + 150L)..(rEnd - 150L) }
+                }
+                val filteredPeaks = if (noSubjectInScene.isNotEmpty()) {
+                    rawPeaks.filter { peak ->
+                        !isSampleInNoSubjectZone(peak, subjectInScene, noSubjectInScene)
+                    }
+                } else {
+                    rawPeaks
                 }
 
                 scenes.add(
@@ -132,17 +186,32 @@ class AiDirectorCore(
                         parentVideoIdx = parentIdx,
                         rangeStartMs = rStart,
                         rangeEndMs = rEnd,
-                        motionScore = localScore,
-                        isDeadStatic = localScore < DEAD_MOTION_THRESHOLD,
-                        isAliveCalm = localScore in DEAD_MOTION_THRESHOLD..CALM_ALIVE_MAX_SCORE,
-                        actionPeaks = localPeaks,
-                        timelineSamples = samplesInScene.ifEmpty { sortedTimeline }
+                        motionScore = effectiveLocalScore,
+                        isDeadStatic = effectiveLocalScore < DEAD_MOTION_THRESHOLD,
+                        isAliveCalm = !isSubjectlessShake && effectiveLocalScore in DEAD_MOTION_THRESHOLD..CALM_ALIVE_MAX_SCORE,
+                        actionPeaks = filteredPeaks,
+                        timelineSamples = samplesInScene.ifEmpty { sortedTimeline },
+                        isSubjectlessShake = isSubjectlessShake,
+                        subjectTimestampsMs = subjectInScene,
+                        noSubjectTimestampsMs = noSubjectInScene
                     )
                 )
             }
         }
 
         return scenes
+    }
+
+    private fun isSampleInNoSubjectZone(
+        timeMs: Long,
+        subjectTimestampsMs: List<Long>,
+        noSubjectTimestampsMs: List<Long>
+    ): Boolean {
+        if (noSubjectTimestampsMs.isEmpty()) return false
+        val nearNoSubject = noSubjectTimestampsMs.any { abs(it - timeMs) <= 850L }
+        if (!nearNoSubject) return false
+        val nearSubject = subjectTimestampsMs.any { abs(it - timeMs) <= 850L }
+        return !nearSubject
     }
 
     private fun splitLongClipIntoSubRanges(
@@ -433,8 +502,11 @@ class AiDirectorCore(
         val isVeryScarceFootage = coverageRatio < 0.70f
 
         val sceneMotionRank = computeNormalizedMotionScores(scenes)
+        val hasCleanSubjectScenes = scenes.any { !it.isDeadStatic && !it.isSubjectlessShake }
         val calmSceneCount = scenes.indices.count { idx ->
-            !scenes[idx].isDeadStatic && (scenes[idx].isAliveCalm || sceneMotionRank[idx] <= 0.42f)
+            !scenes[idx].isDeadStatic &&
+                (!hasCleanSubjectScenes || !scenes[idx].isSubjectlessShake) &&
+                (scenes[idx].isAliveCalm || sceneMotionRank[idx] <= 0.42f)
         }
         val hasCalmScenes = sceneCount >= 2 && calmSceneCount > 0
         val hasNonDeadScenes = scenes.any { !it.isDeadStatic }
@@ -616,6 +688,7 @@ class AiDirectorCore(
                 directorStyle = directorStyle,
                 isHighEnergy = isHighEnergy,
                 hasNonDeadScenes = hasNonDeadScenes,
+                hasCleanSubjectScenes = hasCleanSubjectScenes,
                 minFreshThresholdMs = minFreshThresholdMs,
                 lastParentVideoIdx = lastParentVideoIdx,
                 recentSceneCooldownQueue = recentSceneCooldownQueue,
@@ -637,7 +710,7 @@ class AiDirectorCore(
 
             if (directorStyle == DirectorStyle.REFERENCE) {
                 val refRampSectionEligible = isHighEnergy || section == MusicSection.BUILDUP
-                val refCanUseScene = !scene.isDeadStatic || !hasNonDeadScenes
+                val refCanUseScene = (!scene.isDeadStatic || !hasNonDeadScenes) && (!scene.isSubjectlessShake || !hasCleanSubjectScenes)
                 if (
                     referenceProfile.speedRampProbability > 0f &&
                     !isVeryScarceFootage &&
@@ -721,7 +794,8 @@ class AiDirectorCore(
                 }
             } else {
                 // Speed-Ramp solo su scene ad alta energia e movimento effettivo
-                if (!isScarceFootage && isHighEnergy && !inFinalBurst && scene.motionScore >= 0.35f && (totalBeats - beatIdx > 4) && Random.nextFloat() < 0.35f) {
+                val canRampScene = !scene.isSubjectlessShake || !hasCleanSubjectScenes
+                if (!isScarceFootage && isHighEnergy && !inFinalBurst && canRampScene && scene.motionScore >= 0.35f && (totalBeats - beatIdx > 4) && Random.nextFloat() < 0.35f) {
                     val freshPeaksForRamp = candidatePeaks.filter { peak ->
                         val checkStart = (peak - 900L).coerceAtLeast(scene.rangeStartMs)
                         val checkEnd = (peak + 900L).coerceAtMost(scene.rangeEndMs)
@@ -782,7 +856,7 @@ class AiDirectorCore(
                 videoHasFreshScenes = sceneFreshMs >= minFreshThresholdMs,
                 cutCounter = cutCounter,
                 directorStyle = directorStyle,
-                isAliveScene = !scene.isDeadStatic || !hasNonDeadScenes,
+                isAliveScene = (!scene.isDeadStatic || !hasNonDeadScenes) && (!scene.isSubjectlessShake || !hasCleanSubjectScenes),
                 consecutiveSlowMoCuts = consecutiveSlowMoCuts,
                 cutsSinceLastSlowEffect = cutsSinceLastSlowEffect,
                 remainingTimelineMs = remainingTimelineMs
@@ -882,6 +956,7 @@ class AiDirectorCore(
         directorStyle: DirectorStyle,
         isHighEnergy: Boolean,
         hasNonDeadScenes: Boolean,
+        hasCleanSubjectScenes: Boolean = true,
         minFreshThresholdMs: Long,
         lastParentVideoIdx: Int,
         recentSceneCooldownQueue: ArrayDeque<Int>,
@@ -897,12 +972,19 @@ class AiDirectorCore(
 
         val rawEligible = (0 until sceneCount).filter { it !in cooldownSet }
             .ifEmpty { (0 until sceneCount).filter { it != lastImmediate } }
-        val primaryEligible = if (hasNonDeadScenes) {
-            rawEligible.filter { !scenes[it].isDeadStatic }
-                .ifEmpty { (0 until sceneCount).filter { it != lastImmediate && !scenes[it].isDeadStatic } }
+        val nonShakeRaw = if (hasCleanSubjectScenes) {
+            rawEligible.filter { !scenes[it].isSubjectlessShake }
+                .ifEmpty { (0 until sceneCount).filter { it != lastImmediate && !scenes[it].isSubjectlessShake } }
                 .ifEmpty { rawEligible }
         } else {
             rawEligible
+        }
+        val primaryEligible = if (hasNonDeadScenes) {
+            nonShakeRaw.filter { !scenes[it].isDeadStatic }
+                .ifEmpty { (0 until sceneCount).filter { it != lastImmediate && !scenes[it].isDeadStatic && (!hasCleanSubjectScenes || !scenes[it].isSubjectlessShake) } }
+                .ifEmpty { nonShakeRaw }
+        } else {
+            nonShakeRaw
         }
 
         val freshInPrimary = primaryEligible.filter { getFreshUnseenMs(it) >= minFreshThresholdMs }
@@ -911,7 +993,11 @@ class AiDirectorCore(
                 val scene = scenes[idx]
                 val freshFraction = (getFreshUnseenMs(idx).toFloat() / scene.durationMs.toFloat()).coerceIn(0f, 1f)
                 val utilPenalty = getAverageUtilization(idx) * 0.30f
-                val deadPenalty = if (scene.isDeadStatic && hasNonDeadScenes) 0.55f else 0f
+                val deadPenalty = when {
+                    scene.isSubjectlessShake && hasCleanSubjectScenes -> 0.65f
+                    scene.isDeadStatic && hasNonDeadScenes -> 0.55f
+                    else -> 0f
+                }
                 val sameParentPenalty = if (scene.parentVideoIdx == lastParentVideoIdx) 0.08f else 0f
 
                 val energyScore = when (section) {
@@ -947,7 +1033,9 @@ class AiDirectorCore(
         }
 
         val freshOutsideImmediate = (0 until sceneCount).filter {
-            it != lastImmediate && getFreshUnseenMs(it) >= maxOf(1400L, minFreshThresholdMs)
+            it != lastImmediate &&
+                (!hasCleanSubjectScenes || !scenes[it].isSubjectlessShake) &&
+                getFreshUnseenMs(it) >= maxOf(1400L, minFreshThresholdMs)
         }
         if (freshOutsideImmediate.isNotEmpty()) {
             return freshOutsideImmediate.maxBy { idx ->
@@ -956,7 +1044,11 @@ class AiDirectorCore(
                     if (pos < 0) 0.5f else (1f - pos.toFloat() / recentSceneCooldownQueue.size.coerceAtLeast(1)) * 0.4f
                 }
                 val freshFraction = (getFreshUnseenMs(idx).toFloat() / scene.durationMs.toFloat()).coerceIn(0f, 1f)
-                val deadPenalty = if (scene.isDeadStatic && hasNonDeadScenes) 0.40f else 0f
+                val deadPenalty = when {
+                    scene.isSubjectlessShake && hasCleanSubjectScenes -> 0.65f
+                    scene.isDeadStatic && hasNonDeadScenes -> 0.40f
+                    else -> 0f
+                }
                 val calmPreference = when {
                     !isHighEnergy && directorStyle == DirectorStyle.BALANCED && scene.isAliveCalm -> 0.25f
                     !isHighEnergy && directorStyle == DirectorStyle.REFERENCE && scene.isAliveCalm -> referenceProfile.calmAliveBonus
@@ -969,7 +1061,11 @@ class AiDirectorCore(
         return primaryEligible.maxBy { idx ->
             val scene = scenes[idx]
             val utilization = getAverageUtilization(idx)
-            val deadPenalty = if (scene.isDeadStatic && hasNonDeadScenes) 0.35f else 0f
+            val deadPenalty = when {
+                scene.isSubjectlessShake && hasCleanSubjectScenes -> 0.65f
+                scene.isDeadStatic && hasNonDeadScenes -> 0.35f
+                else -> 0f
+            }
             val tieBreaker = if (isHighEnergy) {
                 sceneMotionRank[idx] * 0.14f
             } else {
@@ -986,13 +1082,17 @@ class AiDirectorCore(
 
     private fun resolveReferenceActionPeaks(scene: VirtualScene): List<Long> {
         if (scene.actionPeaks.isNotEmpty()) return scene.actionPeaks
-        if (scene.isDeadStatic) return emptyList()
+        if (scene.isAvoidableError) return emptyList()
 
         val minTime = scene.rangeStartMs + 200L
         val maxTime = scene.rangeEndMs - 200L
         if (maxTime > minTime) {
             val timelinePeaks = scene.timelineSamples
-                .filter { it.timeMs in minTime..maxTime && it.score >= DEAD_MOTION_THRESHOLD * 2f }
+                .filter {
+                    it.timeMs in minTime..maxTime &&
+                        it.score >= DEAD_MOTION_THRESHOLD * 2f &&
+                        !isSampleInNoSubjectZone(it.timeMs, scene.subjectTimestampsMs, scene.noSubjectTimestampsMs)
+                }
                 .sortedByDescending { it.score }
                 .take(3)
                 .map { it.timeMs }
@@ -1161,7 +1261,9 @@ class AiDirectorCore(
                 samples = scene.timelineSamples,
                 winStartMs = t,
                 winEndMs = t + sourceSpanMs,
-                isHighEnergy = isHighEnergy
+                isHighEnergy = isHighEnergy,
+                subjectTimestampsMs = scene.subjectTimestampsMs,
+                noSubjectTimestampsMs = scene.noSubjectTimestampsMs
             )
 
             val jitter = Random.nextDouble(0.0, 6.0)
@@ -1180,9 +1282,22 @@ class AiDirectorCore(
         samples: List<MotionTimelineSample>,
         winStartMs: Long,
         winEndMs: Long,
-        isHighEnergy: Boolean
+        isHighEnergy: Boolean,
+        subjectTimestampsMs: List<Long> = emptyList(),
+        noSubjectTimestampsMs: List<Long> = emptyList()
     ): Double {
-        if (samples.isEmpty()) return 0.0
+        var noSubjectPenalty = 0.0
+        if (noSubjectTimestampsMs.isNotEmpty()) {
+            val noSubjInWin = noSubjectTimestampsMs.count { it in (winStartMs - 650L)..(winEndMs + 650L) }
+            val subjInWin = subjectTimestampsMs.count { it in (winStartMs - 350L)..(winEndMs + 350L) }
+            if (noSubjInWin > 0 && subjInWin == 0) {
+                return 2500.0
+            }
+            if (noSubjInWin > 0 && subjInWin > 0) {
+                noSubjectPenalty = 1400.0 * (noSubjInWin.toDouble() / (noSubjInWin + subjInWin).toDouble())
+            }
+        }
+        if (samples.isEmpty()) return noSubjectPenalty
         var sum = 0f
         var count = 0
         for (s in samples) {
@@ -1198,7 +1313,7 @@ class AiDirectorCore(
             samples.minBy { abs(it.timeMs - mid) }.score
         }
 
-        return if (isHighEnergy) {
+        val motionCost = if (isHighEnergy) {
             (1.0 - localSad.toDouble().coerceIn(0.0, 1.0)) * 90.0
         } else {
             when {
@@ -1207,6 +1322,7 @@ class AiDirectorCore(
                 else -> 0.0
             }
         }
+        return motionCost + noSubjectPenalty
     }
 
     private fun computeNormalizedMotionScores(scenes: List<VirtualScene>): FloatArray {

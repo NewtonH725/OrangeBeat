@@ -169,6 +169,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
     }
 
     var savedVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var showShootingGuide by remember { mutableStateOf(false) }
 
     val appContext = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -356,6 +357,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 }
             }
         )
+    }
+
+    if (showShootingGuide) {
+        ShootingGuideBottomSheet(onDismiss = { showShootingGuide = false })
     }
 
     val launcher = rememberLauncherForActivityResult(
@@ -584,6 +589,28 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     Text(
                         text = if (selectedVideos.isNotEmpty()) "MODIFICA SELEZIONE CLIP" else "SELEZIONA VIDEO DALLA GALLERIA",
                         style = MaterialTheme.typography.labelLarge,
+                        letterSpacing = 0.5.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = { showShootingGuide = true },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = SurfaceContainer,
+                        contentColor = FlameOrange
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                ) {
+                    Text(
+                        text = ShootingGuideCore.BUTTON_LABEL,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
                         letterSpacing = 0.5.sp
                     )
                 }
@@ -935,15 +962,17 @@ fun MainScreen(modifier: Modifier = Modifier) {
                             async {
                                 analysisSemaphore.withPermit {
                                     val motionResult = motionAnalyzer.analyzeMotionDetailed(context, video.uri, video.durationMs)
-                                    val actionPeaks = try {
-                                        findActionPeaks(context, video.uri, video.durationMs)
+                                    val poseResult = try {
+                                        analyzePoseAndSubject(context, video.uri, video.durationMs)
                                     } catch (_: Exception) {
-                                        emptyList<Long>()
+                                        null
                                     }
                                     video.copy(
                                         motionScore = motionResult.globalScore,
-                                        actionPeaks = actionPeaks,
-                                        motionTimeline = motionResult.timeline
+                                        actionPeaks = poseResult?.actionPeaksMs ?: emptyList(),
+                                        motionTimeline = motionResult.timeline,
+                                        subjectPresenceTimestampsMs = poseResult?.takeIf { it.sampledTimestampsMs.isNotEmpty() }?.subjectTimestampsMs,
+                                        poseSampledTimestampsMs = poseResult?.sampledTimestampsMs?.takeIf { it.isNotEmpty() }
                                     )
                                 }
                             }
@@ -1551,5 +1580,143 @@ private fun openVideo(context: android.content.Context, videoUri: Uri) {
     } catch (e: Exception) {
         android.util.Log.e("MainActivity", "Errore durante l'apertura del video", e)
         Toast.makeText(context, "Impossibile aprire il video: ${e.message}", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShootingGuideBottomSheet(onDismiss: () -> Unit) {
+    val sheetScroll = rememberScrollState()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceContainerLow,
+        contentColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(sheetScroll)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = ShootingGuideCore.SHEET_TITLE,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Black,
+                color = Color.White
+            )
+            Text(
+                text = ShootingGuideCore.SHEET_SUBTITLE,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(ShootingGuideCore.QUICK_SPECS) { spec ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = PrimaryContainerColor,
+                        border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = spec,
+                            color = FlameOrange,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = SurfaceContainer,
+                border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = ShootingGuideCore.AI_SHIELD_NOTE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFFFD8C2),
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+
+            Text(
+                text = "✅ COSA FARE",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Black,
+                color = Color(0xFF4CAF50),
+                letterSpacing = 0.8.sp
+            )
+            ShootingGuideCore.DO_TIPS.forEach { tip ->
+                ShootingGuideTipCard(tip = tip, accentColor = Color(0xFF4CAF50))
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = "❌ COSA EVITARE",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Black,
+                color = Color(0xFFFF7043),
+                letterSpacing = 0.8.sp
+            )
+            ShootingGuideCore.DONT_TIPS.forEach { tip ->
+                ShootingGuideTipCard(tip = tip, accentColor = Color(0xFFFF7043))
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = FlameOrange),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text("HO CAPITO", color = Color.White, fontWeight = FontWeight.Black)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShootingGuideTipCard(tip: ShootingGuideTip, accentColor: Color) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = SurfaceContainer,
+        border = BorderStroke(1.dp, OutlineVariantColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = tip.badge,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Black,
+                color = accentColor,
+                letterSpacing = 0.8.sp
+            )
+            Text(
+                text = tip.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Text(
+                text = tip.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
     }
 }

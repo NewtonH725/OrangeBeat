@@ -28,7 +28,9 @@ class AiDirector {
                 durationMs = it.durationMs,
                 motionScore = it.motionScore,
                 actionPeaks = it.actionPeaks,
-                motionTimeline = it.motionTimeline
+                motionTimeline = it.motionTimeline,
+                subjectPresenceTimestampsMs = it.subjectPresenceTimestampsMs,
+                poseSampledTimestampsMs = it.poseSampledTimestampsMs
             )
         }
         val clips = core.generateEditPlan(
@@ -48,5 +50,7 @@ data class VideoMetadata(
     val durationMs: Long,
     val motionScore: Float = 0f,
     val actionPeaks: List<Long> = emptyList(),
-    val motionTimeline: List<MotionTimelineSample> = emptyList()
+    val motionTimeline: List<MotionTimelineSample> = emptyList(),
+    val subjectPresenceTimestampsMs: List<Long>? = null,
+    val poseSampledTimestampsMs: List<Long>? = null
 )
