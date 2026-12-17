@@ -58,7 +58,7 @@ data class ReferenceDirectorProfile(
     val speedRampProbability: Float = 0.42f,
     val adaptiveSlowMoProbability: Float = 0.48f,
     val calmSlowMoProbability: Float = 0.55f,
-    val slowMoSpeedFactor: Float = 0.55f
+    val slowMoSpeedFactor: Float = 0.50f
 ) {
     companion object {
         val DEFAULT = ReferenceDirectorProfile()

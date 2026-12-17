@@ -406,4 +406,110 @@ class AiDirectorSmartSubClipTest {
             slowMoSegments >= 3
         )
     }
+
+    @Test
+    fun referenceMode_guaranteesVisibleSlowMotionOnScarceShortAndReusedClips() {
+        val director = AiDirectorCore()
+
+        // Scenario 1: clip corte scarse (4 x 3600ms -> ~13.0s utilizzabili per un reel da 15s, coverageRatio < 1.0)
+        val scarceClips = (1..4).map { idx ->
+            SharedVideoMetadata(
+                id = "scarce_$idx",
+                durationMs = 3600L,
+                motionScore = 0.25f + idx * 0.05f,
+                actionPeaks = emptyList(),
+                motionTimeline = listOf(
+                    MotionTimelineSample(900L, 0.22f + idx * 0.04f),
+                    MotionTimelineSample(1800L, 0.34f + idx * 0.04f),
+                    MotionTimelineSample(2700L, 0.26f + idx * 0.04f)
+                )
+            )
+        }
+        val scarceTargetMs = 15_000L
+        val scarceBeats = OnsetAudioAnalyzerCore.generateRegularBeats(156.0, scarceTargetMs)
+        val scarceEnergy = FloatArray((scarceTargetMs / OnsetAudioAnalyzerCore.ENERGY_BUCKET_MS).toInt()) { 0.80f }
+
+        // Scenario 2: 5 clip medie (4500ms) riutilizzate per un reel da 30s a 150 BPM
+        val reusedClips = (1..5).map { idx ->
+            SharedVideoMetadata(
+                id = "reused_$idx",
+                durationMs = 4500L,
+                motionScore = 0.28f + idx * 0.04f,
+                actionPeaks = emptyList(),
+                motionTimeline = listOf(
+                    MotionTimelineSample(1100L, 0.24f + idx * 0.03f),
+                    MotionTimelineSample(2250L, 0.38f + idx * 0.03f),
+                    MotionTimelineSample(3400L, 0.27f + idx * 0.03f)
+                )
+            )
+        }
+        val reusedTargetMs = 30_000L
+        val reusedBeats = OnsetAudioAnalyzerCore.generateRegularBeats(150.0, reusedTargetMs)
+        val reusedEnergy = FloatArray((reusedTargetMs / OnsetAudioAnalyzerCore.ENERGY_BUCKET_MS).toInt()) { idx ->
+            if (idx in 12..16) 0.45f else 0.82f
+        }
+
+        for (iter in 1..20) {
+            val scarcePlan = director.generateEditPlan(
+                videos = scarceClips,
+                beatTimestamps = scarceBeats,
+                targetDurationSec = 15,
+                audioEnergyBuckets = scarceEnergy,
+                effectiveBpm = 156,
+                directorStyle = DirectorStyle.REFERENCE
+            )
+            val scarceTimelineMs = scarcePlan.sumOf { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() }
+            assertTrue(
+                "Iter $iter: durata timeline scarsa (${scarceTimelineMs}ms) distante da ${scarceTargetMs}ms",
+                abs(scarceTimelineMs - scarceTargetMs) <= 200L
+            )
+            val scarceSlowSegs = scarcePlan.filter { it.speed < 0.95 }
+            assertTrue(
+                "Iter $iter: clip scarse devono avere >= 3 segmenti slow-motion (trovati ${scarceSlowSegs.size})",
+                scarceSlowSegs.size >= 3
+            )
+            val scarceSlowTimeMs = scarceSlowSegs.sumOf { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() }
+            assertTrue(
+                "Iter $iter: tempo totale slow-motion scarso (${scarceSlowTimeMs}ms) deve essere >= 3500ms",
+                scarceSlowTimeMs >= 3500L
+            )
+            assertTrue(
+                "Iter $iter: almeno uno slow-motion scarso deve durare >= 1100ms su schermo",
+                scarceSlowSegs.any { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() >= 1100L }
+            )
+
+            val reusedPlan = director.generateEditPlan(
+                videos = reusedClips,
+                beatTimestamps = reusedBeats,
+                targetDurationSec = 30,
+                audioEnergyBuckets = reusedEnergy,
+                effectiveBpm = 150,
+                directorStyle = DirectorStyle.REFERENCE
+            )
+            val reusedTimelineMs = reusedPlan.sumOf { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() }
+            assertTrue(
+                "Iter $iter: durata timeline riutilizzata (${reusedTimelineMs}ms) distante da ${reusedTargetMs}ms",
+                abs(reusedTimelineMs - reusedTargetMs) <= 200L
+            )
+            val reusedSlowCount = reusedPlan.count { it.speed < 0.95 }
+            assertTrue(
+                "Iter $iter: clip riutilizzate devono avere >= 6 segmenti slow-motion (trovati $reusedSlowCount)",
+                reusedSlowCount >= 6
+            )
+
+            var cursorMs = 0L
+            var hasSlowFirstHalf = false
+            var hasSlowSecondHalf = false
+            for (seg in reusedPlan) {
+                val durMs = ((seg.endTimeMs - seg.startTimeMs) / seg.speed).toLong()
+                if (seg.speed < 0.95) {
+                    if (cursorMs < 15_000L) hasSlowFirstHalf = true
+                    if (cursorMs >= 15_000L) hasSlowSecondHalf = true
+                }
+                cursorMs += durMs
+            }
+            assertTrue("Iter $iter: deve esserci slow-motion nella prima metà (0..15s)", hasSlowFirstHalf)
+            assertTrue("Iter $iter: deve esserci slow-motion anche nella seconda metà (15..30s)", hasSlowSecondHalf)
+        }
+    }
 }

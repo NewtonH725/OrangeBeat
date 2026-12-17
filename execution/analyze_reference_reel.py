@@ -841,7 +841,7 @@ def synthesize_calibrated_profile(
         "speedRampProbability": speed_ramp_prob,
         "adaptiveSlowMoProbability": slow_mo_prob,
         "calmSlowMoProbability": calm_slow_mo_prob,
-        "slowMoSpeedFactor": 0.55,
+        "slowMoSpeedFactor": 0.5,
     }
 
 

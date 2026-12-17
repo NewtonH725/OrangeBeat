@@ -92,7 +92,7 @@
     "speedRampProbability": 0.42,
     "adaptiveSlowMoProbability": 0.48,
     "calmSlowMoProbability": 0.55,
-    "slowMoSpeedFactor": 0.55
+    "slowMoSpeedFactor": 0.5
   },
   "sources": [
     {
