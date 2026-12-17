@@ -12,15 +12,15 @@ android {
     // - Y (versionMinor): Incrementa (+1, azzerando Z) per upgrade sostanziosi e miglioramenti importanti.
     // - Z (versionPatch): Incrementa (+1) solo per bug fix, correzioni e upgrade minori.
     val versionMajor = 3 // Incrementa SOLO per introduzione di nuove funzionalità (v3.0.0 Desktop Ubuntu & Windows + Multi-Platform OTA)
-    val versionMinor = 5 // Incrementa per upgrade sostanziosi e più importanti (v3.5.0 Guida Riprese AI & Filtro Anti-Pavimento)
+    val versionMinor = 6 // Incrementa per upgrade sostanziosi e più importanti (v3.6.0 Copertura 100% Cast Clip Utente + Soglia 1.5s)
     val versionPatch = 0 // Incrementa per bug fix e upgrade minori
 
     defaultConfig {
         applicationId = "com.example.crossreel"
         minSdk = 35
         targetSdk = 37
-        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 30500 per v3.5.0
-        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v3.5.0"
+        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 30600 per v3.6.0
+        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v3.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -28,6 +28,7 @@ class AiDirectorCore(
 ) {
 
     companion object {
+        const val MIN_IMPORT_CLIP_DURATION_MS = 1500L
         private const val BIN_SIZE_MS = 100L
         private const val MIN_CUT_TIMELINE_MS = 380L
         private const val MIN_SOURCE_SPAN_MS = 260L
@@ -37,7 +38,7 @@ class AiDirectorCore(
         private const val MIN_VIRTUAL_SCENE_MS = 5_500L
         private const val MAX_VIRTUAL_SCENE_MS = 11_500L
 
-        private const val DEAD_MOTION_THRESHOLD = 0.025f
+        private const val DEAD_MOTION_THRESHOLD = 0.008f
         private const val CALM_ALIVE_MAX_SCORE = 0.40f
         private const val REGIME_JUMP_THRESHOLD = 0.14f
 
@@ -180,6 +181,7 @@ class AiDirectorCore(
                     rawPeaks
                 }
 
+                val isDead = subjectInScene.isEmpty() && effectiveLocalScore < DEAD_MOTION_THRESHOLD
                 scenes.add(
                     VirtualScene(
                         sceneIdx = scenes.size,
@@ -187,8 +189,8 @@ class AiDirectorCore(
                         rangeStartMs = rStart,
                         rangeEndMs = rEnd,
                         motionScore = effectiveLocalScore,
-                        isDeadStatic = effectiveLocalScore < DEAD_MOTION_THRESHOLD,
-                        isAliveCalm = !isSubjectlessShake && effectiveLocalScore in DEAD_MOTION_THRESHOLD..CALM_ALIVE_MAX_SCORE,
+                        isDeadStatic = isDead,
+                        isAliveCalm = !isDead && !isSubjectlessShake && effectiveLocalScore <= CALM_ALIVE_MAX_SCORE,
                         actionPeaks = filteredPeaks,
                         timelineSamples = samplesInScene.ifEmpty { sortedTimeline },
                         isSubjectlessShake = isSubjectlessShake,
@@ -512,6 +514,13 @@ class AiDirectorCore(
         val hasNonDeadScenes = scenes.any { !it.isDeadStatic }
         val medianAudioEnergy = computeMedianEnergy(audioEnergyBuckets)
 
+        val parentAppearances = IntArray(videos.size) { 0 }
+        val validParentVideos: Set<Int> = scenes
+            .filter { (!hasNonDeadScenes || !it.isDeadStatic) && (!hasCleanSubjectScenes || !it.isSubjectlessShake) }
+            .mapTo(HashSet()) { it.parentVideoIdx }
+            .ifEmpty { videos.indices.toSet() }
+        val validParentCount = validParentVideos.size
+
         val fullCooldownSize = when {
             sceneCount <= 1 -> 0
             sceneCount == 2 -> 1
@@ -682,6 +691,12 @@ class AiDirectorCore(
             val isHighEnergy = section == MusicSection.DROP || section == MusicSection.CLIMAX
             val minFreshThresholdMs = maxOf(650L, (clipDuration * 0.60f).toLong())
 
+            val unseenParentVideos: Set<Int> = if (validParentVideos.any { parentAppearances[it] == 0 }) {
+                validParentVideos.filterTo(HashSet()) { parentAppearances[it] == 0 }
+            } else {
+                emptySet()
+            }
+
             val selectedSceneIdx = selectNextSceneIndex(
                 scenes = scenes,
                 section = section,
@@ -694,7 +709,10 @@ class AiDirectorCore(
                 recentSceneCooldownQueue = recentSceneCooldownQueue,
                 sceneMotionRank = sceneMotionRank,
                 getFreshUnseenMs = ::getFreshUnseenMs,
-                getAverageUtilization = ::getAverageUtilization
+                getAverageUtilization = ::getAverageUtilization,
+                unseenParentVideos = unseenParentVideos,
+                parentAppearances = parentAppearances,
+                validParentCount = validParentCount
             )
 
             val scene = scenes[selectedSceneIdx]
@@ -775,6 +793,7 @@ class AiDirectorCore(
                                     plan.add(EditClipPlan(parentIdx, rampStartMs + halfFastVideoMs + slowVideoMs, rampEndMs, 1.85, section.name))
 
                                     markSegmentUsed(parentIdx, selectedSceneIdx, rampStartMs, rampEndMs)
+                                    parentAppearances[parentIdx]++
                                     updateCooldown(recentSceneCooldownQueue, selectedSceneIdx, fullCooldownSize)
                                     lastParentVideoIdx = parentIdx
                                     lastCutWasSpeedRamp = true
@@ -827,6 +846,7 @@ class AiDirectorCore(
                                 plan.add(EditClipPlan(parentIdx, rampStartMs + halfFastVideoMs + slowVideoMs, rampEndMs, 2.0, section.name))
 
                                 markSegmentUsed(parentIdx, selectedSceneIdx, rampStartMs, rampEndMs)
+                                parentAppearances[parentIdx]++
                                 updateCooldown(recentSceneCooldownQueue, selectedSceneIdx, fullCooldownSize)
                                 lastParentVideoIdx = parentIdx
                                 lastCutWasSpeedRamp = true
@@ -920,6 +940,7 @@ class AiDirectorCore(
 
             plan.add(EditClipPlan(parentIdx, actualStartMs, actualEndMs, chosenSpeed.toDouble(), section.name))
             markSegmentUsed(parentIdx, selectedSceneIdx, actualStartMs, actualEndMs)
+            parentAppearances[parentIdx]++
             updateCooldown(recentSceneCooldownQueue, selectedSceneIdx, fullCooldownSize)
             lastParentVideoIdx = parentIdx
             lastCutWasSpeedRamp = false
@@ -962,10 +983,44 @@ class AiDirectorCore(
         recentSceneCooldownQueue: ArrayDeque<Int>,
         sceneMotionRank: FloatArray,
         getFreshUnseenMs: (Int) -> Long,
-        getAverageUtilization: (Int) -> Float
+        getAverageUtilization: (Int) -> Float,
+        unseenParentVideos: Set<Int> = emptySet(),
+        parentAppearances: IntArray = IntArray(0),
+        validParentCount: Int = 0
     ): Int {
         val sceneCount = scenes.size
         if (sceneCount <= 1) return 0
+
+        if (unseenParentVideos.isNotEmpty()) {
+            val unseenScenes = (0 until sceneCount).filter { idx ->
+                val s = scenes[idx]
+                s.parentVideoIdx in unseenParentVideos &&
+                    (!hasCleanSubjectScenes || !s.isSubjectlessShake) &&
+                    (!hasNonDeadScenes || !s.isDeadStatic)
+            }
+            if (unseenScenes.isNotEmpty()) {
+                return unseenScenes.maxBy { idx ->
+                    val scene = scenes[idx]
+                    val rank = sceneMotionRank[idx]
+                    val peakBonus = if (scene.actionPeaks.isNotEmpty()) 0.06f else 0f
+                    val sectionFit = when (section) {
+                        MusicSection.DROP, MusicSection.CLIMAX -> rank * 0.85f + peakBonus
+                        MusicSection.INTRO, MusicSection.BREAKDOWN -> {
+                            val calmBonus = if (scene.isAliveCalm) 0.25f else 0f
+                            (1f - rank) * 0.85f + calmBonus
+                        }
+                        MusicSection.BUILDUP -> {
+                            if (unseenParentVideos.size >= 3) {
+                                (1f - abs(rank - 0.50f)) * 0.75f
+                            } else {
+                                rank * 0.45f
+                            }
+                        }
+                    }
+                    sectionFit + (Random.nextFloat() * 0.04f)
+                }
+            }
+        }
 
         val lastImmediate = recentSceneCooldownQueue.lastOrNull() ?: -1
         val cooldownSet = recentSceneCooldownQueue.toSet()
@@ -987,7 +1042,25 @@ class AiDirectorCore(
             nonShakeRaw
         }
 
-        val freshInPrimary = primaryEligible.filter { getFreshUnseenMs(it) >= minFreshThresholdMs }
+        val isCalmSection = section == MusicSection.INTRO || section == MusicSection.BREAKDOWN
+        val effectivePrimaryEligible = if (
+            isCalmSection &&
+            directorStyle != DirectorStyle.ADRENALINE &&
+            primaryEligible.none { scenes[it].isAliveCalm }
+        ) {
+            val calmMultiWindow = (0 until sceneCount).filter { idx ->
+                val s = scenes[idx]
+                s.isAliveCalm &&
+                    !s.isDeadStatic &&
+                    (!hasCleanSubjectScenes || !s.isSubjectlessShake) &&
+                    s.durationMs >= 3000L
+            }
+            if (calmMultiWindow.isNotEmpty()) (primaryEligible + calmMultiWindow).distinct() else primaryEligible
+        } else {
+            primaryEligible
+        }
+
+        val freshInPrimary = effectivePrimaryEligible.filter { getFreshUnseenMs(it) >= minFreshThresholdMs }
         if (freshInPrimary.isNotEmpty()) {
             return freshInPrimary.maxBy { idx ->
                 val scene = scenes[idx]
@@ -998,7 +1071,16 @@ class AiDirectorCore(
                     scene.isDeadStatic && hasNonDeadScenes -> 0.55f
                     else -> 0f
                 }
-                val sameParentPenalty = if (scene.parentVideoIdx == lastParentVideoIdx) 0.08f else 0f
+                val sameParentPenalty = if (scene.parentVideoIdx == lastParentVideoIdx) {
+                    if (validParentCount >= 3) 0.22f else 0.08f
+                } else {
+                    0f
+                }
+                val parentReusePenalty = if (validParentCount >= 3 && scene.parentVideoIdx in parentAppearances.indices) {
+                    ((parentAppearances[scene.parentVideoIdx] - 1).coerceAtLeast(0) * 0.12f).coerceAtMost(0.36f)
+                } else {
+                    0f
+                }
 
                 val energyScore = when (section) {
                     MusicSection.DROP, MusicSection.CLIMAX -> {
@@ -1028,12 +1110,13 @@ class AiDirectorCore(
                     }
                 }
 
-                energyScore + (freshFraction * 0.35f) - utilPenalty - deadPenalty - sameParentPenalty + (Random.nextFloat() * 0.06f)
+                energyScore + (freshFraction * 0.35f) - utilPenalty - deadPenalty - sameParentPenalty - parentReusePenalty + (Random.nextFloat() * 0.06f)
             }
         }
 
         val freshOutsideImmediate = (0 until sceneCount).filter {
             it != lastImmediate &&
+                (!hasNonDeadScenes || !scenes[it].isDeadStatic) &&
                 (!hasCleanSubjectScenes || !scenes[it].isSubjectlessShake) &&
                 getFreshUnseenMs(it) >= maxOf(1400L, minFreshThresholdMs)
         }
@@ -1058,7 +1141,7 @@ class AiDirectorCore(
             }
         }
 
-        return primaryEligible.maxBy { idx ->
+        return effectivePrimaryEligible.maxBy { idx ->
             val scene = scenes[idx]
             val utilization = getAverageUtilization(idx)
             val deadPenalty = when {

@@ -431,7 +431,7 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                                     val valid = withContext(Dispatchers.IO) {
                                         picked.filter { file ->
                                             val probe = DesktopMediaAnalyzer.probeVideo(file)
-                                            if (probe.durationMs >= 3000L) {
+                                            if (probe.durationMs >= AiDirectorCore.MIN_IMPORT_CLIP_DURATION_MS) {
                                                 usableAcc += AiDirectorCore.computeUsableDurationMs(probe.durationMs)
                                                 if (extractedFps == null && probe.fps != null) {
                                                     extractedFps = probe.fps
@@ -443,7 +443,7 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                                     selectedVideos = valid
                                     totalUsableSourceMs = usableAcc
                                     detectedOutputFps = extractedFps ?: 30
-                                    statusText = "${valid.size} clip pronte (${picked.size - valid.size} scartate < 3s)."
+                                    statusText = "${valid.size} clip pronte (${picked.size - valid.size} scartate < 1,5s)."
                                 }
                             }
                         },
@@ -786,7 +786,7 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
 
 private suspend fun pickVideoFiles(): List<File> = withContext(Dispatchers.IO) {
     val chooser = JFileChooser().apply {
-        dialogTitle = "Seleziona clip video (minimo 3s)"
+        dialogTitle = "Seleziona clip video (minimo 1,5s)"
         isMultiSelectionEnabled = true
         fileFilter = FileNameExtensionFilter("Video MP4 / MOV / MKV / AVI", "mp4", "mov", "mkv", "avi", "webm")
     }

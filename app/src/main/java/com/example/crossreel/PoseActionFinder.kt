@@ -46,8 +46,8 @@ suspend fun analyzePoseAndSubject(context: Context, videoUri: Uri, durationMs: L
         if (durationMs <= 0L) return@withContext PoseAnalysisResult(emptyList(), emptyList(), emptyList())
         retriever.setDataSource(context, videoUri)
         
-        // Campionamento adattivo alla durata (10..20 frame) per coprire anche clip lunghe da 40s+
-        val numFrames = (durationMs / 2500L).toInt().coerceIn(10, 20)
+        // Campionamento adattivo alla durata (6..20 frame) per coprire anche clip brevi da 1,5s+
+        val numFrames = (durationMs / 2500L).toInt().coerceIn(6, 20)
         val intervalMs = durationMs / (numFrames + 1)
         
         val options = PoseDetectorOptions.Builder()

@@ -67,9 +67,9 @@ object ShootingGuideCore {
             description = "Spostamenti repentini della fotocamera su sfondi vuoti o zoom digitali veloci creano picchi artificiali senza azione sportiva e riducono la nitidezza dei tagli."
         ),
         ShootingGuideTip(
-            badge = "MINIMO 3 SECONDI",
-            title = "Non usare micro-clip sotto i 3 secondi",
-            description = "I video più corti di 3 secondi vengono scartati automaticamente in importazione perché non offrono margine sufficiente per i tagli sul beat e i rallenty."
+            badge = "MINIMO 1,5 SECONDI",
+            title = "Non usare micro-clip sotto 1,5 secondi",
+            description = "I video più corti di 1,5 secondi vengono scartati automaticamente in importazione perché non offrono margine sufficiente per i tagli sul beat e i rallenty."
         ),
         ShootingGuideTip(
             badge = "TEMPI MORTI",

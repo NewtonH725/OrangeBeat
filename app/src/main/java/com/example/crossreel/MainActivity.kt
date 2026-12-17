@@ -383,10 +383,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     retriever.setDataSource(currentContext, uri)
                     val timeStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
                     val duration = timeStr?.toLong() ?: 0L
-                    if (duration >= 3000L) {
+                    if (duration >= AiDirectorCore.MIN_IMPORT_CLIP_DURATION_MS) {
                         accumulatedUsableMs += AiDirector.computeUsableDurationMs(duration)
                     }
-                    if (duration >= 3000L && extractedFps == null) {
+                    if (duration >= AiDirectorCore.MIN_IMPORT_CLIP_DURATION_MS && extractedFps == null) {
                         val captureFps = retriever.extractMetadata(
                             android.media.MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE
                         )?.toFloatOrNull()?.roundToInt()
@@ -404,7 +404,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                             }
                         }
                     }
-                    duration >= 3000L
+                    duration >= AiDirectorCore.MIN_IMPORT_CLIP_DURATION_MS
                 } catch (e: Exception) {
                     false
                 }
@@ -415,7 +415,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 if (validUris.size < uris.size) {
                     Toast.makeText(
                         currentContext,
-                        "Le clip inferiori a 3 secondi sono state scartate per garantire un montaggio di qualità.",
+                        "Le clip inferiori a 1,5 secondi sono state scartate per garantire un montaggio di qualità.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
