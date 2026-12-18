@@ -16,8 +16,11 @@ import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import android.media.MediaScannerConnection
-import androidx.media3.common.util.UnstableApi
 import androidx.annotation.OptIn
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.util.UnstableApi
+import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
 class VideoEditor(private val context: Context) {
@@ -39,6 +42,35 @@ class VideoEditor(private val context: Context) {
                 colorDepthLabel = OUTPUT_COLOR_DEPTH,
                 colorSpaceBadge = OUTPUT_COLOR_SPACE
             )
+        }
+
+        fun parseEditPlanJson(jsonPlan: String): List<EditClipPlan> {
+            val planArray = JSONArray(jsonPlan)
+            val result = ArrayList<EditClipPlan>(planArray.length())
+            for (i in 0 until planArray.length()) {
+                val obj = planArray.getJSONObject(i)
+                result.add(
+                    EditClipPlan(
+                        videoIndex = obj.getInt("videoIndex"),
+                        startTimeMs = obj.getLong("startTimeMs"),
+                        endTimeMs = obj.getLong("endTimeMs"),
+                        speed = obj.optDouble("speed", 1.0),
+                        section = obj.optString("section", "DROP"),
+                        audioVolume = obj.optDouble("audioVolume", 0.0).toFloat(),
+                        flashOverride = if (obj.has("flashOverride") && !obj.isNull("flashOverride")) {
+                            obj.getBoolean("flashOverride")
+                        } else {
+                            null
+                        },
+                        kenBurnsOverride = if (obj.has("kenBurnsOverride") && !obj.isNull("kenBurnsOverride")) {
+                            obj.getBoolean("kenBurnsOverride")
+                        } else {
+                            null
+                        }
+                    )
+                )
+            }
+            return result
         }
     }
 
@@ -68,25 +100,45 @@ class VideoEditor(private val context: Context) {
         colorPreset: ColorPreset = ColorPreset.NONE,
         vfxPreset: VfxPreset = VfxPreset.NONE,
         outputOrientation: OutputOrientation = OutputOrientation.PORTRAIT
+    ): Uri = executeEditPlan(
+        videos = videos,
+        clips = parseEditPlanJson(jsonPlan),
+        audioSource = audioSource,
+        targetDurationMs = targetDurationMs,
+        colorPreset = colorPreset,
+        vfxPreset = vfxPreset,
+        outputOrientation = outputOrientation,
+        musicVolume = 1.0f
+    )
+
+    suspend fun executeEditPlan(
+        videos: List<VideoMetadata>,
+        clips: List<EditClipPlan>,
+        audioSource: AudioSource,
+        targetDurationMs: Long,
+        colorPreset: ColorPreset = ColorPreset.NONE,
+        vfxPreset: VfxPreset = VfxPreset.NONE,
+        outputOrientation: OutputOrientation = OutputOrientation.PORTRAIT,
+        musicVolume: Float = 1.0f
     ): Uri = suspendCancellableCoroutine { continuation ->
-        
+
         try {
-            val planArray = JSONArray(jsonPlan)
+            val validClips = clips.filter { it.videoIndex in videos.indices }
+            require(validClips.isNotEmpty()) { "Nessuna clip valida nel piano di montaggio" }
+
             val editedMediaItems = mutableListOf<EditedMediaItem>()
+            val anyClipAudioActive = validClips.any {
+                it.audioVolume > 0.001f && videos[it.videoIndex].hasAudio
+            }
 
-            for (i in 0 until planArray.length()) {
-                val clip = planArray.getJSONObject(i)
-                val videoIndex = clip.getInt("videoIndex")
-                val startMs = clip.getLong("startTimeMs")
-                val endMs = clip.getLong("endTimeMs")
-                val speed = clip.optDouble("speed", 1.0).toFloat()
-                
-                // FASE 3: Leggi la sezione musicale dal piano di montaggio
-                val section = clip.optString("section", "DROP")
-                // Il flash è attivo SOLO se l'utente ha esplicitamente selezionato il preset FLASH
-                val useFlash = (vfxPreset == VfxPreset.FLASH) && (section == "DROP" || section == "CLIMAX")
+            for (clip in validClips) {
+                val videoIndex = clip.videoIndex
+                val startMs = clip.startTimeMs
+                val endMs = clip.endTimeMs
+                val speed = clip.speed.toFloat().coerceIn(0.25f, 4.0f)
 
-                if (videoIndex >= videos.size) continue
+                val useFlash = StudioTimelineCore.isFlashEffective(clip, vfxPreset)
+                val useKenBurns = StudioTimelineCore.isKenBurnsEffective(clip)
 
                 val mediaItem = MediaItem.Builder()
                     .setUri(videos[videoIndex].uri)
@@ -128,11 +180,10 @@ class VideoEditor(private val context: Context) {
                     }
                 } else null
 
-                // Effetto Zoom Dinamico (Ken Burns) per sezioni calme (scalato sulla durata reale post-SpeedChange)
-                val isCalmSection = section == "INTRO" || section == "BREAKDOWN"
+                // Effetto Zoom Dinamico (Ken Burns) scalato sulla durata reale post-SpeedChange
                 val safeSpeed = speed.coerceAtLeast(0.1f)
                 val clipDurationUs = (((endMs - startMs).toDouble() / safeSpeed.toDouble()) * 1000.0).toLong()
-                val kenBurnsMatrix = if (isCalmSection) KenBurnsMatrix(clipDurationUs) else null
+                val kenBurnsMatrix = if (useKenBurns) KenBurnsMatrix(clipDurationUs) else null
 
                 // Presentation è il PRIMO effetto della catena: ritaglia e scala il frame
                 // all'orientamento scelto (1080x1920 Portrait o 1920x1080 Landscape) prima
@@ -157,32 +208,60 @@ class VideoEditor(private val context: Context) {
                     videoEffectsList.add(VfxEffect(vfxPreset))
                 }
 
+                val keepOriginalAudio = anyClipAudioActive && clip.audioVolume > 0.001f && videos[videoIndex].hasAudio
+                val clipAudioProcessors = if (keepOriginalAudio) {
+                    buildList<AudioProcessor> {
+                        if (abs(speed - 1.0f) > 0.01f) {
+                            add(
+                                SonicAudioProcessor().apply {
+                                    setSpeed(speed)
+                                    setPitch(speed)
+                                }
+                            )
+                        }
+                        add(
+                            VolumeAudioProcessor(
+                                volume = clip.audioVolume.coerceIn(0f, 1.5f),
+                                fadeInDurationMs = 15L,
+                                fadeOutStartMs = -1L,
+                                fadeOutDurationMs = 0L
+                            )
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
+
                 val editedItem = EditedMediaItem.Builder(mediaItem)
-                    .setRemoveAudio(true)
+                    .setRemoveAudio(!keepOriginalAudio)
                     .setEffects(
                         androidx.media3.transformer.Effects(
-                            emptyList(),
+                            clipAudioProcessors,
                             videoEffectsList
                         )
                     )
                     .build()
-                
+
                 editedMediaItems.add(editedItem)
             }
 
             val videoSequence = EditedMediaItemSequence(editedMediaItems)
+            val effectiveTargetMs = (StudioTimelineCore.totalTimelineDurationMs(validClips)
+                .takeIf { it > 0L } ?: targetDurationMs)
+                .coerceAtLeast(350L)
 
-            // Aggiungiamo la traccia audio musicale (tagliata alla durata esatta del video dalla risorsa raw)
+            // Aggiungiamo la traccia audio musicale (tagliata alla durata effettiva del montaggio)
             val audioMediaItem = when (audioSource) {
                 is AudioSource.RawResource -> {
                     val audioUri = Uri.parse("android.resource://${context.packageName}/${audioSource.resId}")
                     val startMs = audioSource.startOffsetMs
+                    val clampedAudioDurMs = effectiveTargetMs.coerceAtMost(60_000L - startMs).coerceAtLeast(350L)
                     MediaItem.Builder()
                         .setUri(audioUri)
                         .setClippingConfiguration(
                             MediaItem.ClippingConfiguration.Builder()
                                 .setStartPositionMs(startMs)
-                                .setEndPositionMs(startMs + targetDurationMs)
+                                .setEndPositionMs(startMs + clampedAudioDurMs)
                                 .build()
                         )
                         .build()
@@ -190,14 +269,14 @@ class VideoEditor(private val context: Context) {
             }
 
             // Audio: attacco istantaneo (25ms anti-click) + fade-out finale compatto con curva quadratica
-            val effectiveFadeOutMs = minOf(750L, targetDurationMs / 6L).coerceAtLeast(150L)
+            val effectiveFadeOutMs = minOf(750L, effectiveTargetMs / 6L).coerceAtLeast(150L)
             val musicBoostProcessor = VolumeAudioProcessor(
-                volume = 1.0f,
+                volume = musicVolume.coerceIn(0f, 1.2f),
                 fadeInDurationMs = 25L,
-                fadeOutStartMs = maxOf(0L, targetDurationMs - effectiveFadeOutMs),
+                fadeOutStartMs = maxOf(0L, effectiveTargetMs - effectiveFadeOutMs),
                 fadeOutDurationMs = effectiveFadeOutMs
             )
-            
+
             val audioSequence = EditedMediaItemSequence(
                 listOf(
                     EditedMediaItem.Builder(audioMediaItem)
@@ -211,8 +290,12 @@ class VideoEditor(private val context: Context) {
                 )
             )
 
-            // Mixiamo video e audio
-            val composition = Composition.Builder(listOf(videoSequence, audioSequence)).build()
+            // Mixiamo video e audio (forceAudioTrack solo se almeno una clip ha audio originale attivo)
+            val compositionBuilder = Composition.Builder(listOf(videoSequence, audioSequence))
+            if (anyClipAudioActive) {
+                compositionBuilder.experimentalSetForceAudioTrack(true)
+            }
+            val composition = compositionBuilder.build()
 
             val outputFile = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),

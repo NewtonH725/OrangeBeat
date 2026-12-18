@@ -171,6 +171,29 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var savedVideoUri by remember { mutableStateOf<Uri?>(null) }
     var showShootingGuide by remember { mutableStateOf(false) }
 
+    // Stato condiviso tra modalità AUTO e STUDIO DECK (con cache analisi AI per zero rianalisi)
+    var isStudioMode by remember { mutableStateOf(false) }
+    val analyzedVideoCache = remember { mutableStateMapOf<Uri, VideoMetadata>() }
+    var studioClips by remember { mutableStateOf<List<EditClipPlan>>(emptyList()) }
+    var studioUndoStack by remember { mutableStateOf<List<List<EditClipPlan>>>(emptyList()) }
+    var studioAudioSession by remember { mutableStateOf<AndroidAudioSession?>(null) }
+    var studioMusicVolume by remember { mutableFloatStateOf(1.0f) }
+    var beatSnapEnabled by remember { mutableStateOf(true) }
+    var isGenerating by remember { mutableStateOf(false) }
+    var generationStatus by remember { mutableStateOf("") }
+
+    fun updateStudioClipsWithUndo(newClips: List<EditClipPlan>) {
+        if (newClips == studioClips) return
+        studioUndoStack = (studioUndoStack + listOf(studioClips)).takeLast(25)
+        studioClips = newClips
+    }
+
+    fun undoStudioClips() {
+        val prev = studioUndoStack.lastOrNull() ?: return
+        studioUndoStack = studioUndoStack.dropLast(1)
+        studioClips = prev
+    }
+
     val appContext = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentContext = LocalContext.current
@@ -383,8 +406,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     retriever.setDataSource(currentContext, uri)
                     val timeStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
                     val duration = timeStr?.toLong() ?: 0L
+                    val hasAudioStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+                    val hasAudio = hasAudioStr == null || hasAudioStr.equals("yes", ignoreCase = true) || hasAudioStr == "1"
                     if (duration >= AiDirectorCore.MIN_IMPORT_CLIP_DURATION_MS) {
                         accumulatedUsableMs += AiDirector.computeUsableDurationMs(duration)
+                        if (!analyzedVideoCache.containsKey(uri)) {
+                            analyzedVideoCache[uri] = VideoMetadata(uri = uri, durationMs = duration, hasAudio = hasAudio)
+                        }
                     }
                     if (duration >= AiDirectorCore.MIN_IMPORT_CLIP_DURATION_MS && extractedFps == null) {
                         val captureFps = retriever.extractMetadata(
@@ -422,6 +450,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 selectedVideos = validUris
                 totalUsableSourceMs = accumulatedUsableMs
                 detectedOutputFps = extractedFps ?: VideoEditor.DEFAULT_OUTPUT_FPS
+                if (validUris.isEmpty()) {
+                    studioClips = emptyList()
+                    studioUndoStack = emptyList()
+                } else if (studioClips.any { it.videoIndex !in validUris.indices }) {
+                    studioClips = emptyList()
+                    studioUndoStack = emptyList()
+                }
             }
         }
     }
@@ -479,8 +514,157 @@ fun MainScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
+        // Switch hardware a 2 posizioni: AUTO | STUDIO DECK
+        StudioModeSwitch(
+            isStudioMode = isStudioMode,
+            hasStudioDraft = studioClips.isNotEmpty(),
+            onModeChange = { targetStudio ->
+                isStudioMode = targetStudio
+            }
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        val scope = rememberCoroutineScope()
+        val context = LocalContext.current
+        val view = LocalView.current
+
+        DisposableEffect(isGenerating) {
+            view.keepScreenOn = isGenerating
+            onDispose {
+                view.keepScreenOn = false
+            }
+        }
+
+        // Cache intelligente AI: esegue MotionAnalyzer + ML Kit Pose SOLO per i video non ancora analizzati
+        suspend fun ensureEnrichedMetadata(
+            uris: List<Uri>,
+            onStatus: (String) -> Unit
+        ): List<VideoMetadata> {
+            val baseMeta = withContext(Dispatchers.IO) {
+                val retriever = android.media.MediaMetadataRetriever()
+                uris.map { uri ->
+                    val existing = analyzedVideoCache[uri]
+                    if (existing != null && existing.durationMs > 0L) {
+                        existing
+                    } else {
+                        try {
+                            retriever.setDataSource(context, uri)
+                            val timeStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            val hasAudioStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+                            val hasAudio = hasAudioStr == null || hasAudioStr.equals("yes", ignoreCase = true) || hasAudioStr == "1"
+                            VideoMetadata(uri = uri, durationMs = timeStr?.toLong() ?: 5000L, hasAudio = hasAudio)
+                        } catch (_: Exception) {
+                            VideoMetadata(uri = uri, durationMs = 5000L, hasAudio = true)
+                        }
+                    }
+                }.also { runCatching { retriever.release() } }
+            }
+
+            val missingToAnalyze = baseMeta.filter { meta ->
+                val cached = analyzedVideoCache[meta.uri]
+                cached == null || (cached.motionTimeline.isEmpty() && cached.poseSampledTimestampsMs == null)
+            }
+
+            if (missingToAnalyze.isNotEmpty()) {
+                onStatus("ANALISI AI DEI VIDEO (MOTION & POSE)...")
+                val motionAnalyzer = MotionAnalyzer()
+                val analysisSemaphore = Semaphore(3)
+
+                val newlyEnriched = withContext(Dispatchers.Default) {
+                    missingToAnalyze.map { video ->
+                        async {
+                            analysisSemaphore.withPermit {
+                                val motionResult = motionAnalyzer.analyzeMotionDetailed(context, video.uri, video.durationMs)
+                                val poseResult = try {
+                                    analyzePoseAndSubject(context, video.uri, video.durationMs)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                video.copy(
+                                    motionScore = motionResult.globalScore,
+                                    actionPeaks = poseResult?.actionPeaksMs ?: emptyList(),
+                                    motionTimeline = motionResult.timeline,
+                                    subjectPresenceTimestampsMs = poseResult?.takeIf { it.sampledTimestampsMs.isNotEmpty() }?.subjectTimestampsMs,
+                                    poseSampledTimestampsMs = poseResult?.sampledTimestampsMs?.takeIf { it.isNotEmpty() }
+                                )
+                            }
+                        }
+                    }.awaitAll()
+                }
+                newlyEnriched.forEach { enriched ->
+                    analyzedVideoCache[enriched.uri] = enriched
+                }
+            }
+
+            return baseMeta.map { analyzedVideoCache[it.uri] ?: it }
+        }
+
+        suspend fun prepareAiStudioDraft(
+            onStatus: (String) -> Unit
+        ): Pair<List<VideoMetadata>, AndroidAudioSession> {
+            val enrichedMetadataList = ensureEnrichedMetadata(selectedVideos, onStatus)
+            onStatus("ANALISI DROP & BEAT ON-DEVICE...")
+            val targetDurationMs = selectedDuration * 1000L
+            val audioSession = AndroidAudioEngine.prepareSession(
+                context = context,
+                genreInput = selectedSoundtrack,
+                targetDurationMs = targetDurationMs
+            )
+            onStatus("CALCOLO TAGLI INTELLIGENTI...")
+            val clips = AiDirector().generateEditPlanClips(
+                videos = enrichedMetadataList,
+                beatTimestamps = audioSession.slicePlan.beatTimestampsMs,
+                targetDurationSec = selectedDuration,
+                audioEnergyBuckets = audioSession.slicePlan.energyBuckets,
+                effectiveBpm = audioSession.slicePlan.effectiveBpm,
+                directorStyle = selectedDirectorStyle
+            )
+            studioClips = clips
+            studioUndoStack = emptyList()
+            studioAudioSession = audioSession
+            return enrichedMetadataList to audioSession
+        }
+
+        // Se l'utente entra in STUDIO DECK con video già caricati ma senza bozza, inizializza una timeline manuale pronta
+        LaunchedEffect(isStudioMode, selectedVideos, selectedSoundtrack, selectedDuration) {
+            if (isStudioMode && selectedVideos.isNotEmpty() && studioClips.isEmpty()) {
+                val baseMeta = withContext(Dispatchers.IO) {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    selectedVideos.map { uri ->
+                        analyzedVideoCache[uri] ?: try {
+                            retriever.setDataSource(context, uri)
+                            val dur = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 5000L
+                            val hasAudioStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+                            val hasAudio = hasAudioStr == null || hasAudioStr.equals("yes", ignoreCase = true) || hasAudioStr == "1"
+                            VideoMetadata(uri = uri, durationMs = dur, hasAudio = hasAudio).also {
+                                analyzedVideoCache[uri] = it
+                            }
+                        } catch (_: Exception) {
+                            VideoMetadata(uri = uri, durationMs = 5000L, hasAudio = true)
+                        }
+                    }.also { runCatching { retriever.release() } }
+                }
+                studioClips = StudioTimelineCore.buildDefaultManualPlan(
+                    sourceDurationsMs = baseMeta.map { it.durationMs },
+                    targetDurationMs = selectedDuration * 1000L
+                )
+            }
+            if (isStudioMode && selectedVideos.isNotEmpty() && studioAudioSession == null) {
+                studioAudioSession = AndroidAudioEngine.prepareSession(
+                    context = context,
+                    genreInput = selectedSoundtrack,
+                    targetDurationMs = selectedDuration * 1000L
+                )
+            }
+        }
+
+        if (!isStudioMode) {
+        // ====================================================================
+        // MODALITÀ AUTO (TUTTE LE SEZIONI ESISTENTI INTATTE)
+        // ====================================================================
         // ====================================================================
         // SEZIONE 0 (PRIMA OPZIONE ASSOLUTA): ORIENTAMENTO OUTPUT FINALE
         // ====================================================================
@@ -919,19 +1103,6 @@ fun MainScreen(modifier: Modifier = Modifier) {
         // ====================================================================
         // SEZIONE 6: CTA PRINCIPALE & STATO AVANZAMENTO REEL
         // ====================================================================
-        val scope = rememberCoroutineScope()
-        var isGenerating by remember { mutableStateOf(false) }
-        var generationStatus by remember { mutableStateOf("") }
-        val context = LocalContext.current
-        val view = LocalView.current
-
-        DisposableEffect(isGenerating) {
-            view.keepScreenOn = isGenerating
-            onDispose {
-                view.keepScreenOn = false
-            }
-        }
-
         fun generateReel() {
             isGenerating = true
             savedVideoUri = null
@@ -939,81 +1110,23 @@ fun MainScreen(modifier: Modifier = Modifier) {
             scope.launch {
                 var lastPlanJson: String? = null
                 try {
-                    val videoMetadataList = withContext(Dispatchers.IO) {
-                        val retriever = android.media.MediaMetadataRetriever()
-                        selectedVideos.map { uri ->
-                            try {
-                                retriever.setDataSource(context, uri)
-                                val timeStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-                                VideoMetadata(uri, timeStr?.toLong() ?: 5000L)
-                            } catch (_: Exception) {
-                                VideoMetadata(uri, 5000L)
-                            }
-                        }.also { retriever.release() }
+                    val (enrichedMetadataList, audioSession) = prepareAiStudioDraft { status ->
+                        generationStatus = status
                     }
-
-                    // --- STEP 1: Analisi Video (AI Motion & Pose) ---
-                    generationStatus = "ANALISI AI DEI VIDEO (MOTION & POSE)..."
-                    val motionAnalyzer = MotionAnalyzer()
-                    val analysisSemaphore = Semaphore(3)
-
-                    val enrichedMetadataList = withContext(Dispatchers.Default) {
-                        videoMetadataList.map { video ->
-                            async {
-                                analysisSemaphore.withPermit {
-                                    val motionResult = motionAnalyzer.analyzeMotionDetailed(context, video.uri, video.durationMs)
-                                    val poseResult = try {
-                                        analyzePoseAndSubject(context, video.uri, video.durationMs)
-                                    } catch (_: Exception) {
-                                        null
-                                    }
-                                    video.copy(
-                                        motionScore = motionResult.globalScore,
-                                        actionPeaks = poseResult?.actionPeaksMs ?: emptyList(),
-                                        motionTimeline = motionResult.timeline,
-                                        subjectPresenceTimestampsMs = poseResult?.takeIf { it.sampledTimestampsMs.isNotEmpty() }?.subjectTimestampsMs,
-                                        poseSampledTimestampsMs = poseResult?.sampledTimestampsMs?.takeIf { it.isNotEmpty() }
-                                    )
-                                }
-                            }
-                        }.awaitAll()
-                    }
-
-                    // --- STEP 2: Audio Engine v4 (Shuffle-Bag + Onset DSP + Best-Window Drop) ---
-                    generationStatus = "ANALISI DROP & BEAT ON-DEVICE..."
-                    val targetDurationMs = selectedDuration * 1000L
-                    val audioSession = AndroidAudioEngine.prepareSession(
-                        context = context,
-                        genreInput = selectedSoundtrack,
-                        targetDurationMs = targetDurationMs
-                    )
-                    val audioSource = audioSession.audioSource
-                    val beats = audioSession.slicePlan.beatTimestampsMs
-
-                    // --- STEP 3: Regia Intelligente ---
-                    generationStatus = "CALCOLO TAGLI INTELLIGENTI..."
-                    val director = AiDirector()
-                    val jsonPlan = director.generateEditPlanLocal(
-                        videos = enrichedMetadataList,
-                        beatTimestamps = beats,
-                        targetDurationSec = selectedDuration,
-                        audioEnergyBuckets = audioSession.slicePlan.energyBuckets,
-                        effectiveBpm = audioSession.slicePlan.effectiveBpm,
-                        directorStyle = selectedDirectorStyle
-                    )
-                    lastPlanJson = jsonPlan
+                    lastPlanJson = AiDirectorCore.toJsonString(studioClips)
 
                     // --- STEP 4: Montaggio & Rendering Media3 ---
                     generationStatus = "MONTAGGIO MEDIA3 IN CORSO..."
                     val editor = VideoEditor(context)
                     val finalVideoUri = editor.executeEditPlan(
                         videos = enrichedMetadataList,
-                        jsonPlan = jsonPlan,
-                        audioSource = audioSource,
+                        clips = studioClips,
+                        audioSource = audioSession.audioSource,
                         targetDurationMs = selectedDuration * 1000L,
                         colorPreset = selectedColorPreset,
                         vfxPreset = selectedVfxPreset,
-                        outputOrientation = selectedOrientation
+                        outputOrientation = selectedOrientation,
+                        musicVolume = studioMusicVolume
                     )
 
                     savedVideoUri = finalVideoUri
@@ -1024,6 +1137,32 @@ fun MainScreen(modifier: Modifier = Modifier) {
                         error = e,
                         settings = "orientamento=${selectedOrientation.name}, regia=${selectedDirectorStyle.name}, clip=${selectedVideos.size}, durata=${selectedDuration}s, musica=$selectedSoundtrack, colore=${selectedColorPreset.name}, vfx=${selectedVfxPreset.name}",
                         editPlanJson = lastPlanJson
+                    )
+                    generationStatus = "ERRORE: ${e.message?.uppercase()}"
+                } finally {
+                    isGenerating = false
+                }
+            }
+        }
+
+        fun generateAiPreviewOnlyAndOpenStudio() {
+            isGenerating = true
+            savedVideoUri = null
+            generationStatus = "PREPARAZIONE ANTEPRIMA AI..."
+            scope.launch {
+                try {
+                    prepareAiStudioDraft { status ->
+                        generationStatus = status
+                    }
+                    isStudioMode = true
+                    generationStatus = ""
+                    scrollState.animateScrollTo(0)
+                } catch (e: Exception) {
+                    ErrorLogger.log(
+                        context = context,
+                        error = e,
+                        settings = "studio_preview orientamento=${selectedOrientation.name}, regia=${selectedDirectorStyle.name}, clip=${selectedVideos.size}, durata=${selectedDuration}s",
+                        editPlanJson = null
                     )
                     generationStatus = "ERRORE: ${e.message?.uppercase()}"
                 } finally {
@@ -1100,6 +1239,34 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     )
                 )
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = { generateAiPreviewOnlyAndOpenStudio() },
+                enabled = selectedVideos.size >= 2,
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (selectedVideos.size >= 2) FlameOrange.copy(alpha = 0.6f) else OutlineVariantColor
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = SurfaceContainerLow,
+                    contentColor = FlameOrange,
+                    disabledContentColor = TextMuted
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text(
+                    text = "⚡ ANTEPRIMA AI IN STUDIO DECK",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.8.sp
+                    )
+                )
+            }
         }
 
         if (selectedVideos.size < 2 && !isGenerating) {
@@ -1143,6 +1310,33 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     )
                 }
             }
+
+            if (studioClips.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        isStudioMode = true
+                        scope.launch { scrollState.animateScrollTo(0) }
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, FlameOrange),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = SurfaceContainer,
+                        contentColor = FlameOrange
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                ) {
+                    Text(
+                        text = "MODIFICA QUESTO REEL IN STUDIO DECK",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp
+                        )
+                    )
+                }
+            }
         } else if (generationStatus.isNotEmpty() && !isGenerating && generationStatus.startsWith("ERRORE")) {
             Spacer(modifier = Modifier.height(16.dp))
             Text(
@@ -1154,6 +1348,113 @@ fun MainScreen(modifier: Modifier = Modifier) {
         }
 
         Spacer(modifier = Modifier.height(32.dp))
+        } else {
+            // ================================================================
+            // MODALITÀ STUDIO DECK (EDITOR MANUALE / IBRIDO + CACHE AI)
+            // ================================================================
+            val cachedMetaList = remember(selectedVideos, analyzedVideoCache.size) {
+                selectedVideos.map { uri ->
+                    analyzedVideoCache[uri] ?: VideoMetadata(uri = uri, durationMs = 5000L)
+                }
+            }
+
+            StudioDeckContent(
+                selectedVideos = selectedVideos,
+                videoMetadataList = cachedMetaList,
+                clips = studioClips,
+                canUndo = studioUndoStack.isNotEmpty(),
+                audioSession = studioAudioSession,
+                selectedSoundtrack = selectedSoundtrack,
+                selectedOrientation = selectedOrientation,
+                selectedColorPreset = selectedColorPreset,
+                selectedVfxPreset = selectedVfxPreset,
+                selectedDurationSec = selectedDuration,
+                beatSnapEnabled = beatSnapEnabled,
+                musicVolume = studioMusicVolume,
+                outputSpecs = outputSpecs,
+                isGenerating = isGenerating,
+                generationStatus = generationStatus,
+                savedVideoUri = savedVideoUri,
+                onPickVideos = { launcher.launch("video/*") },
+                onGenerateAiDraft = {
+                    isGenerating = true
+                    savedVideoUri = null
+                    generationStatus = "GENERAZIONE TAGLI AI IN STUDIO..."
+                    scope.launch {
+                        try {
+                            prepareAiStudioDraft { status -> generationStatus = status }
+                            generationStatus = ""
+                        } catch (e: Exception) {
+                            ErrorLogger.log(
+                                context = context,
+                                error = e,
+                                settings = "studio_ai_draft clip=${selectedVideos.size}, durata=${selectedDuration}s",
+                                editPlanJson = null
+                            )
+                            generationStatus = "ERRORE: ${e.message?.uppercase()}"
+                        } finally {
+                            isGenerating = false
+                        }
+                    }
+                },
+                onClipsChanged = { newClips -> updateStudioClipsWithUndo(newClips) },
+                onUndo = { undoStudioClips() },
+                onToggleBeatSnap = { beatSnapEnabled = !beatSnapEnabled },
+                onCycleMusicVolume = {
+                    studioMusicVolume = when {
+                        studioMusicVolume > 0.9f -> 0.75f
+                        studioMusicVolume > 0.65f -> 0.50f
+                        studioMusicVolume > 0.35f -> 0.25f
+                        else -> 1.0f
+                    }
+                },
+                onExportReel = {
+                    isGenerating = true
+                    savedVideoUri = null
+                    generationStatus = "MONTAGGIO STUDIO MEDIA3 IN CORSO..."
+                    scope.launch {
+                        val exportPlanJson = AiDirectorCore.toJsonString(studioClips)
+                        try {
+                            // Riutilizza immediatamente i metadati già in cache senza rianalizzare i video!
+                            val metadataForExport = selectedVideos.map { uri ->
+                                analyzedVideoCache[uri] ?: VideoMetadata(uri = uri, durationMs = 5000L)
+                            }
+                            val activeAudio = studioAudioSession ?: AndroidAudioEngine.prepareSession(
+                                context = context,
+                                genreInput = selectedSoundtrack,
+                                targetDurationMs = StudioTimelineCore.totalTimelineDurationMs(studioClips)
+                                    .coerceAtLeast(selectedDuration * 1000L)
+                            ).also { studioAudioSession = it }
+
+                            val finalVideoUri = VideoEditor(context).executeEditPlan(
+                                videos = metadataForExport,
+                                clips = studioClips,
+                                audioSource = activeAudio.audioSource,
+                                targetDurationMs = StudioTimelineCore.totalTimelineDurationMs(studioClips)
+                                    .coerceAtLeast(selectedDuration * 1000L),
+                                colorPreset = selectedColorPreset,
+                                vfxPreset = selectedVfxPreset,
+                                outputOrientation = selectedOrientation,
+                                musicVolume = studioMusicVolume
+                            )
+                            savedVideoUri = finalVideoUri
+                            generationStatus = "REEL STUDIO ESPORTATO!"
+                        } catch (e: Exception) {
+                            ErrorLogger.log(
+                                context = context,
+                                error = e,
+                                settings = "studio_export orientamento=${selectedOrientation.name}, clips=${studioClips.size}, musica=$selectedSoundtrack",
+                                editPlanJson = exportPlanJson
+                            )
+                            generationStatus = "ERRORE: ${e.message?.uppercase()}"
+                        } finally {
+                            isGenerating = false
+                        }
+                    }
+                },
+                onOpenSavedVideo = { uri -> openVideo(context, uri) }
+            )
+        }
     }
 }
 

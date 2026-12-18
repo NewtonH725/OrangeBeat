@@ -11,8 +11,8 @@ android {
     // - X (versionMajor): Incrementa (+1, azzerando Y e Z) SOLO per introduzione di nuove funzionalità.
     // - Y (versionMinor): Incrementa (+1, azzerando Z) per upgrade sostanziosi e miglioramenti importanti.
     // - Z (versionPatch): Incrementa (+1) solo per bug fix, correzioni e upgrade minori.
-    val versionMajor = 3 // Incrementa SOLO per introduzione di nuove funzionalità (v3.0.0 Desktop Ubuntu & Windows + Multi-Platform OTA)
-    val versionMinor = 6 // Incrementa per upgrade sostanziosi e più importanti (v3.6.0 Copertura 100% Cast Clip Utente + Soglia 1.5s)
+    val versionMajor = 4 // Incrementa SOLO per introduzione di nuove funzionalità (v4.0.0 Studio Deck Analogico + Anteprima Live & Cache Analisi AI)
+    val versionMinor = 0 // Incrementa per upgrade sostanziosi e più importanti
     val versionPatch = 0 // Incrementa per bug fix e upgrade minori
 
     defaultConfig {
@@ -66,11 +66,12 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     
-    // Media3 Transformer per il montaggio video
+    // Media3 Transformer + ExoPlayer per il montaggio e anteprima live
     val media3_version = "1.4.1"
     implementation("androidx.media3:media3-transformer:$media3_version")
     implementation("androidx.media3:media3-effect:$media3_version")
     implementation("androidx.media3:media3-common:$media3_version")
+    implementation("androidx.media3:media3-exoplayer:$media3_version")
     
     // ML Kit Pose Detection (modello rapido single image)
     implementation("com.google.mlkit:pose-detection:17.0.0")

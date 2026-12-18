@@ -14,14 +14,14 @@ class AiDirector {
             AiDirectorCore.computeUsableDurationMs(durationMs)
     }
 
-    fun generateEditPlanLocal(
+    fun generateEditPlanClips(
         videos: List<VideoMetadata>,
         beatTimestamps: List<Long>,
         targetDurationSec: Int,
         audioEnergyBuckets: FloatArray = FloatArray(0),
         effectiveBpm: Int = 136,
         directorStyle: DirectorStyle = DirectorStyle.BALANCED
-    ): String {
+    ): List<EditClipPlan> {
         val sharedVideos = videos.map {
             SharedVideoMetadata(
                 id = it.uri.toString(),
@@ -33,8 +33,26 @@ class AiDirector {
                 poseSampledTimestampsMs = it.poseSampledTimestampsMs
             )
         }
-        val clips = core.generateEditPlan(
+        return core.generateEditPlan(
             videos = sharedVideos,
+            beatTimestamps = beatTimestamps,
+            targetDurationSec = targetDurationSec,
+            audioEnergyBuckets = audioEnergyBuckets,
+            effectiveBpm = effectiveBpm,
+            directorStyle = directorStyle
+        )
+    }
+
+    fun generateEditPlanLocal(
+        videos: List<VideoMetadata>,
+        beatTimestamps: List<Long>,
+        targetDurationSec: Int,
+        audioEnergyBuckets: FloatArray = FloatArray(0),
+        effectiveBpm: Int = 136,
+        directorStyle: DirectorStyle = DirectorStyle.BALANCED
+    ): String {
+        val clips = generateEditPlanClips(
+            videos = videos,
             beatTimestamps = beatTimestamps,
             targetDurationSec = targetDurationSec,
             audioEnergyBuckets = audioEnergyBuckets,
@@ -52,5 +70,6 @@ data class VideoMetadata(
     val actionPeaks: List<Long> = emptyList(),
     val motionTimeline: List<MotionTimelineSample> = emptyList(),
     val subjectPresenceTimestampsMs: List<Long>? = null,
-    val poseSampledTimestampsMs: List<Long>? = null
+    val poseSampledTimestampsMs: List<Long>? = null,
+    val hasAudio: Boolean = true
 )

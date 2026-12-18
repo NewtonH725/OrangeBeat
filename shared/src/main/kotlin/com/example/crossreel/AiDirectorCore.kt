@@ -10,7 +10,10 @@ data class EditClipPlan(
     val startTimeMs: Long,
     val endTimeMs: Long,
     val speed: Double,
-    val section: String
+    val section: String,
+    val audioVolume: Float = 0f,
+    val flashOverride: Boolean? = null,
+    val kenBurnsOverride: Boolean? = null
 )
 
 data class SharedVideoMetadata(
@@ -69,6 +72,13 @@ class AiDirectorCore(
                 sb.append("\"endTimeMs\":").append(clip.endTimeMs).append(',')
                 sb.append("\"speed\":").append(clip.speed).append(',')
                 sb.append("\"section\":\"").append(clip.section).append('"')
+                sb.append(",\"audioVolume\":").append(clip.audioVolume)
+                if (clip.flashOverride != null) {
+                    sb.append(",\"flashOverride\":").append(clip.flashOverride)
+                }
+                if (clip.kenBurnsOverride != null) {
+                    sb.append(",\"kenBurnsOverride\":").append(clip.kenBurnsOverride)
+                }
                 sb.append('}')
             }
             sb.append(']')
