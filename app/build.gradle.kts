@@ -12,7 +12,7 @@ android {
     // - Y (versionMinor): Incrementa (+1, azzerando Z) per upgrade sostanziosi e miglioramenti importanti.
     // - Z (versionPatch): Incrementa (+1) solo per bug fix, correzioni e upgrade minori.
     val versionMajor = 4 // Incrementa SOLO per introduzione di nuove funzionalità (v4.0.0 Studio Deck Analogico + Anteprima Live & Cache Analisi AI)
-    val versionMinor = 1 // Incrementa per upgrade sostanziosi e più importanti (v4.1.0 Tour & Guida Illustrata Studio Deck stile Adobe)
+    val versionMinor = 2 // Incrementa per upgrade sostanziosi e più importanti (v4.2.0 Restyling Skeuomorfico Hardware Analogico Studio Deck)
     val versionPatch = 0 // Incrementa per bug fix e upgrade minori
 
     defaultConfig {

@@ -52,14 +52,13 @@ fun StudioTutorialDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        AnalogRackPanel(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .fillMaxHeight(0.88f),
-            shape = RoundedCornerShape(28.dp),
-            color = SurfaceContainerLow,
-            border = BorderStroke(1.dp, OutlineVariantColor),
-            tonalElevation = 6.dp
+            cornerRadius = 26.dp,
+            showScrews = true,
+            contentPadding = PaddingValues(0.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Top Bar stile Adobe "What's New"
