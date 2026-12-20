@@ -18,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -79,7 +80,7 @@ import kotlin.math.roundToLong
 import kotlin.math.sin
 
 /**
- * Switch hardware a 2 posizioni scavato nella scocca (fedele alla Slide 1).
+ * Switch hardware continuo a 2 posizioni scavato nella scocca (fedele alla Slide 01).
  */
 @Composable
 fun StudioModeSwitch(
@@ -88,59 +89,14 @@ fun StudioModeSwitch(
     onModeChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    RecessedHardwareWell(
-        modifier = modifier.fillMaxWidth(),
-        cornerRadius = 24.dp,
-        contentPadding = PaddingValues(5.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            TactileHardwareButton(
-                modifier = Modifier.weight(1f),
-                height = 44.dp,
-                cornerRadius = 19.dp,
-                isAccent = !isStudioMode,
-                onClick = { onModeChange(false) }
-            ) {
-                Text(
-                    text = "AUTO",
-                    color = if (!isStudioMode) Color.White else TextSecondary,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.sp
-                    )
-                )
-            }
-
-            TactileHardwareButton(
-                modifier = Modifier.weight(1f),
-                height = 44.dp,
-                cornerRadius = 19.dp,
-                isAccent = isStudioMode,
-                onClick = { onModeChange(true) }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    if (hasStudioDraft && !isStudioMode) {
-                        HardwareGlowLed(isOn = true, size = 14.dp)
-                        Spacer(modifier = Modifier.width(5.dp))
-                    }
-                    Text(
-                        text = "STUDIO DECK",
-                        color = if (isStudioMode) Color.White else TextSecondary,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 1.sp
-                        )
-                    )
-                }
-            }
-        }
-    }
+    HybridPillSwitch(
+        isRightSelected = isStudioMode,
+        rightHasDraftLed = hasStudioDraft,
+        leftLabel = "AUTO",
+        rightLabel = "STUDIO DECK",
+        onSelectRight = onModeChange,
+        modifier = modifier.fillMaxWidth()
+    )
 }
 
 /**
@@ -283,9 +239,9 @@ fun StudioDeckContent(
                 )
                 Text(
                     text = if (audioSession != null) {
-                        "Traccia ${audioSession.spec.id.uppercase()} • ${audioSession.slicePlan.effectiveBpm} BPM • ${selectedOrientation.ratioLabel}"
+                        "${audioSession.spec.id.uppercase()} • ${audioSession.slicePlan.effectiveBpm} BPM • ${selectedOrientation.ratioLabel}"
                     } else {
-                        "Genera l'anteprima AI in Studio prima di esportare"
+                        "Genera l'anteprima AI prima di esportare"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted,
@@ -297,8 +253,8 @@ fun StudioDeckContent(
             Spacer(modifier = Modifier.width(8.dp))
 
             TactileHardwareButton(
-                height = 38.dp,
-                cornerRadius = 11.dp,
+                height = 36.dp,
+                cornerRadius = 9.dp,
                 onClick = {
                     isPlaying = false
                     showStudioTutorial = true
@@ -307,34 +263,36 @@ fun StudioDeckContent(
                 Text(
                     text = "? GUIDA",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
-                    color = FlameOrange
+                    color = FlameOrange,
+                    modifier = Modifier.padding(horizontal = 10.dp)
                 )
             }
 
             Spacer(modifier = Modifier.width(6.dp))
 
             TactileHardwareButton(
-                height = 38.dp,
-                cornerRadius = 11.dp,
+                height = 36.dp,
+                cornerRadius = 9.dp,
                 onClick = onPickVideos
             ) {
                 Text(
-                    text = if (selectedVideos.isEmpty()) "CARICA" else "CLIP",
+                    text = if (selectedVideos.isEmpty()) "CARICA" else "CLIP (${selectedVideos.size})",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = TextPrimary
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp)
                 )
             }
         }
 
         if (selectedVideos.size >= 2) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             EngravedHardwareDivider()
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             TactileHardwareButton(
                 modifier = Modifier.fillMaxWidth(),
-                height = 46.dp,
-                cornerRadius = 13.dp,
+                height = 44.dp,
+                cornerRadius = 11.dp,
                 enabled = !isGenerating,
                 onClick = {
                     isPlaying = false
@@ -344,7 +302,7 @@ fun StudioDeckContent(
                 Text(
                     text = "⚡",
                     fontSize = 14.sp,
-                    color = WarmAmber
+                    color = FlameOrange
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -473,21 +431,11 @@ fun StudioDeckContent(
         totalDurationMs = totalDurationMs,
         playheadMs = playheadMs,
         beatSnapEnabled = beatSnapEnabled,
-        bpm = audioSession?.slicePlan?.effectiveBpm ?: 136,
-        beatTimestampsMs = audioSession?.slicePlan?.beatTimestampsMs ?: emptyList(),
-        energyBuckets = audioSession?.slicePlan?.energyBuckets ?: FloatArray(0),
+        onToggleBeatSnap = onToggleBeatSnap,
         onSelectClip = { idx ->
             isPlaying = false
             selectedClipIndex = idx
             playheadMs = positions.getOrNull(idx)?.timelineStartMs ?: 0L
-        },
-        onScrubTimeline = { newMs ->
-            isPlaying = false
-            playheadMs = newMs.coerceIn(0L, totalDurationMs)
-            val atPos = StudioTimelineCore.findClipAtTimelineMs(positions, playheadMs)
-            if (atPos != null) {
-                selectedClipIndex = atPos.index
-            }
         },
         onGestureStart = onRecordUndoCheckpoint,
         onSlipClip = { newStartMs, recordUndo ->
@@ -550,6 +498,24 @@ fun StudioDeckContent(
                 val updated = StudioTimelineCore.deleteClip(clips, safeSelectedIndex)
                 onClipsChanged(updated, true)
                 selectedClipIndex = safeSelectedIndex.coerceAtMost(updated.lastIndex)
+            }
+        }
+    )
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    // 3b. Card Autonoma WAVEFORM & BEAT GRID (Slide 03 / Img 2)
+    AmberWaveformWindow(
+        totalDurationMs = totalDurationMs,
+        playheadMs = playheadMs,
+        beatTimestampsMs = audioSession?.slicePlan?.beatTimestampsMs ?: emptyList(),
+        energyBuckets = audioSession?.slicePlan?.energyBuckets ?: FloatArray(0),
+        onScrub = { newMs ->
+            isPlaying = false
+            playheadMs = newMs.coerceIn(0L, totalDurationMs)
+            val atPos = StudioTimelineCore.findClipAtTimelineMs(positions, playheadMs)
+            if (atPos != null) {
+                selectedClipIndex = atPos.index
             }
         }
     )
@@ -1107,87 +1073,32 @@ private fun StudioLiveMonitorCard(
             EngravedHardwareDivider()
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Barra inferiore monitor: Display Vetro Ambra LED + Tasti Tape-Deck 3D
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AmberGlassDisplay(
-                    cornerRadius = 12.dp,
-                    modifier = Modifier.padding(end = 8.dp)
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
-                        Text(
-                            text = "${formatTimecode(playheadMs)} / ${formatTimecode(totalDurationMs)}",
-                            style = amberLedGlowTextStyle(fontSize = 14.sp)
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            HardwareGlowLed(isOn = true, size = 12.dp)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = currentClip?.section ?: "STUDIO",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black,
-                                    letterSpacing = 0.6.sp
-                                ),
-                                color = WarmAmber.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                }
+            // Barra inferiore monitor: Display 7-Segmenti Ambra + Tasti Tape-Deck 3+1
+            SevenSegmentTimecodeDisplay(
+                timecodeText = "${formatTimecode(playheadMs)} / ${formatTimecode(totalDurationMs)}",
+                sectionLabel = (currentClip?.section ?: "STUDIO").uppercase(),
+                isSectionLedOn = currentClip != null
+            )
 
-                RecessedHardwareWell(
-                    cornerRadius = 12.dp,
-                    contentPadding = PaddingValues(4.dp)
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        TapeDeckKey(label = "|◀", onClick = onPrevClip)
-                        TapeDeckKey(
-                            label = if (isPlaying) "❚❚" else "▶",
-                            isAccent = isPlaying,
-                            onClick = onTogglePlay
-                        )
-                        TapeDeckKey(label = "▶|", onClick = onNextClip)
-                        TapeDeckKey(label = "↺", enabled = canUndo, onClick = onUndo)
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.height(10.dp))
+
+            JoinedTransportGroup(
+                isPlaying = isPlaying,
+                canPrev = clips.isNotEmpty(),
+                canPlayPause = clips.isNotEmpty(),
+                canNext = clips.isNotEmpty(),
+                canUndo = canUndo,
+                onPrev = onPrevClip,
+                onPlayPause = onTogglePlay,
+                onNext = onNextClip,
+                onUndo = onUndo
+            )
         }
     }
 }
 
-@Composable
-private fun TapeDeckKey(
-    label: String,
-    isAccent: Boolean = false,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    TactileHardwareButton(
-        modifier = Modifier.width(38.dp),
-        height = 38.dp,
-        cornerRadius = 9.dp,
-        isAccent = isAccent,
-        enabled = enabled,
-        onClick = onClick
-    ) {
-        Text(
-            text = label,
-            color = when {
-                !enabled -> TextMuted.copy(alpha = 0.35f)
-                isAccent -> Color.White
-                else -> TextPrimary
-            },
-            fontWeight = FontWeight.Black,
-            fontSize = 13.sp
-        )
-    }
-}
-
 /**
- * Card Hardware TIMELINE • BEAT-SNAP (fedele al Render 2).
+ * Card Hardware SLIP FINESTRA & TIMELINE • BEAT-SNAP (fedele alla Slide 02 / Img 4).
  */
 @Composable
 private fun StudioTimelineCard(
@@ -1199,11 +1110,8 @@ private fun StudioTimelineCard(
     totalDurationMs: Long,
     playheadMs: Long,
     beatSnapEnabled: Boolean,
-    bpm: Int,
-    beatTimestampsMs: List<Long>,
-    energyBuckets: FloatArray,
+    onToggleBeatSnap: () -> Unit,
     onSelectClip: (Int) -> Unit,
-    onScrubTimeline: (Long) -> Unit,
     onGestureStart: () -> Unit,
     onSlipClip: (Long, Boolean) -> Unit,
     onTrimClipEnd: (Long) -> Unit,
@@ -1213,7 +1121,6 @@ private fun StudioTimelineCard(
     onDeleteClip: () -> Unit
 ) {
     val activeClip = clips.getOrNull(selectedClipIndex)
-    val activePos = positions.getOrNull(selectedClipIndex)
     val listState = rememberLazyListState()
     val thumbOverlayBrush = remember {
         Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
@@ -1226,223 +1133,232 @@ private fun StudioTimelineCard(
     }
 
     AnalogRackPanel(
-        cornerRadius = 26.dp,
+        cornerRadius = 24.dp,
         showScrews = true,
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp)
     ) {
-        // Testata Hardware con display vetro ambra e LED MAGNET
-        Row(
+        // Testata centrata: ◀ SLIP FINESTRA ▶ + sottotitolo uppercase (Img 4)
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = "TIMELINE • BEAT-SNAP",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
-                color = TextPrimary,
-                letterSpacing = 0.8.sp
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AmberGlassDisplay(cornerRadius = 8.dp) {
-                    Text(
-                        text = String.format(Locale.US, "%.2f s • %d BPM", totalDurationMs / 1000f, bpm),
-                        style = amberLedGlowTextStyle(fontSize = 11.sp),
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    HardwareGlowLed(isOn = beatSnapEnabled, size = 18.dp)
-                    Text(
-                        text = "MAGNET",
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (beatSnapEnabled) FlameOrange else TextMuted
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-        EngravedHardwareDivider()
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Cursore SLIP FINESTRA (fedele alla Slide 2)
-        if (activeClip != null) {
-            val slipFrac = StudioTimelineCore.slipFraction(activeClip, sourceDurationMs)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "◀  SLIP FINESTRA  ▶",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.6.sp
-                    ),
-                    color = FlameOrange
-                )
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "%.1fs – %.1fs / %.1fs",
-                        activeClip.startTimeMs / 1000f,
-                        activeClip.endTimeMs / 1000f,
-                        sourceDurationMs / 1000f
-                    ),
-                    style = TabularNumberStyle.copy(fontSize = 11.sp, color = TextSecondary)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SmallStepArrow("◀") {
-                    onSlipClip(activeClip.startTimeMs - 100L, true)
-                }
-                SlipWindowSlider(
-                    fraction = slipFrac,
-                    enabled = sourceDurationMs > (activeClip.endTimeMs - activeClip.startTimeMs + 50L),
-                    onGestureStart = onGestureStart,
-                    onFractionChange = { newFrac ->
-                        val newStart = StudioTimelineCore.startTimeFromSlipFraction(
-                            clip = activeClip,
-                            sourceVideoDurationMs = sourceDurationMs,
-                            fraction = newFrac
-                        )
-                        onSlipClip(newStart, false)
-                    },
-                    modifier = Modifier.weight(1f)
+                Text(
+                    text = "◀",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = FlameOrange
                 )
-                SmallStepArrow("▶") {
-                    onSlipClip(activeClip.startTimeMs + 100L, true)
-                }
+                Text(
+                    text = "SLIP FINESTRA",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.sp
+                    ),
+                    color = TextPrimary
+                )
+                Text(
+                    text = "▶",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = FlameOrange
+                )
             }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (activeClip != null) {
+                    String.format(
+                        Locale.US,
+                        "TRASLAZIONE CONTENUTO INTERNO • %.1fs–%.1fs / %.1fs",
+                        activeClip.startTimeMs / 1000f,
+                        activeClip.endTimeMs / 1000f,
+                        sourceDurationMs / 1000f
+                    )
+                } else {
+                    "TRASLAZIONE CONTENUTO INTERNO • SLIP TIMELINE"
+                },
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.7.sp
+                ),
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Singolo canale SLIP incassato con frecce interne arancioni e cap acciaio spazzolato
+        if (activeClip != null) {
+            val slipFrac = StudioTimelineCore.slipFraction(activeClip, sourceDurationMs)
+            SlipWindowSlider(
+                fraction = slipFrac,
+                enabled = sourceDurationMs > (activeClip.endTimeMs - activeClip.startTimeMs + 50L),
+                onGestureStart = onGestureStart,
+                onFractionChange = { newFrac ->
+                    val newStart = StudioTimelineCore.startTimeFromSlipFraction(
+                        clip = activeClip,
+                        sourceVideoDurationMs = sourceDurationMs,
+                        fraction = newFrac
+                    )
+                    onSlipClip(newStart, false)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // Vano Pellicola scavato (74.dp) + Maniglioni Trim 3D sporgenti sopra e sotto (90.dp)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(94.dp),
-            contentAlignment = Alignment.Center
+        // Riga principale: Vano Pellicola incassato a sinistra + LED gemma MAGNET • BEAT-SNAP a destra
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            RecessedHardwareWell(
-                cornerRadius = 14.dp,
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(74.dp)
+                    .weight(1f)
+                    .height(96.dp),
+                contentAlignment = Alignment.Center
             ) {
-                // Scala graduata sottile sul bordo inferiore del vano pellicola
-                Canvas(
+                RecessedHardwareWell(
+                    cornerRadius = 12.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(10.dp)
-                        .align(Alignment.BottomCenter)
+                        .height(76.dp)
                 ) {
-                    val ticks = 40
-                    for (i in 1 until ticks) {
-                        val x = (i.toFloat() / ticks) * size.width
-                        drawLine(
-                            color = if (i % 5 == 0) FlameOrange.copy(alpha = 0.45f) else Color(0xFF3A3633),
-                            start = Offset(x, size.height - if (i % 5 == 0) 6f else 3f),
-                            end = Offset(x, size.height),
-                            strokeWidth = 1.2f
-                        )
+                    // Scala graduata inferiore del vano pellicola
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .align(Alignment.BottomCenter)
+                    ) {
+                        val ticks = 36
+                        for (i in 1 until ticks) {
+                            val x = (i.toFloat() / ticks) * size.width
+                            drawLine(
+                                color = if (i % 6 == 0) FlameOrange.copy(alpha = 0.5f) else Color(0xFF3A3633),
+                                start = Offset(x, size.height - if (i % 6 == 0) 6f else 3f),
+                                end = Offset(x, size.height),
+                                strokeWidth = 1.2f
+                            )
+                        }
+                    }
+                }
+
+                LazyRow(
+                    state = listState,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    itemsIndexed(positions) { index, pos ->
+                        val isSelected = index == selectedClipIndex
+                        val clip = pos.clip
+                        val uri = videoUris.getOrNull(clip.videoIndex)
+                        val midSourceMs = (clip.startTimeMs + clip.endTimeMs) / 2L
+                        val thumb = rememberClipThumbnail(uri = uri, timeMs = midSourceMs)
+                        val widthDp = ((pos.timelineDurationMs / 1000f) * 74f).coerceIn(68f, 150f).dp
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isSelected) {
+                                KnurledTrimHandle()
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .width(widthDp)
+                                    .height(64.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(SurfaceContainer)
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) FlameOrange else OutlineVariantColor,
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    .clickable { onSelectClip(index) }
+                            ) {
+                                if (thumb != null) {
+                                    Image(
+                                        bitmap = thumb,
+                                        contentDescription = "Clip ${index + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(thumbOverlayBrush)
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "CLIP %02d", index + 1),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black
+                                    ),
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1fs", pos.timelineDurationMs / 1000f),
+                                    style = TabularNumberStyle.copy(fontSize = 9.sp, color = Color(0xFFD5CFC8)),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                                )
+                            }
+
+                            if (isSelected) {
+                                TrimRightHandle(
+                                    currentDurationMs = pos.timelineDurationMs,
+                                    onGestureStart = onGestureStart,
+                                    onDragDeltaMs = { deltaMs ->
+                                        onTrimClipEnd(pos.timelineDurationMs + deltaMs)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            LazyRow(
-                state = listState,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.fillMaxSize()
+            // Gemma LED MAGNET • BEAT-SNAP direttamente sul pannello metallico destro (Img 4)
+            Column(
+                modifier = Modifier
+                    .width(74.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onToggleBeatSnap
+                    )
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                itemsIndexed(positions) { index, pos ->
-                    val isSelected = index == selectedClipIndex
-                    val clip = pos.clip
-                    val uri = videoUris.getOrNull(clip.videoIndex)
-                    val midSourceMs = (clip.startTimeMs + clip.endTimeMs) / 2L
-                    val thumb = rememberClipThumbnail(uri = uri, timeMs = midSourceMs)
-                    val widthDp = ((pos.timelineDurationMs / 1000f) * 76f).coerceIn(72f, 165f).dp
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isSelected) {
-                            KnurledTrimHandle()
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(widthDp)
-                                .height(64.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(SurfaceContainer)
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) FlameOrange else OutlineVariantColor,
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .clickable { onSelectClip(index) }
-                        ) {
-                            if (thumb != null) {
-                                Image(
-                                    bitmap = thumb,
-                                    contentDescription = "Clip ${index + 1}",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(thumbOverlayBrush)
-                            )
-                            Text(
-                                text = String.format(Locale.US, "CLIP %02d", index + 1),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black
-                                ),
-                                color = if (isSelected) FlameOrange else Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.2fs", pos.timelineDurationMs / 1000f),
-                                style = TabularNumberStyle.copy(fontSize = 10.sp, color = Color.White),
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                            )
-                        }
-
-                        if (isSelected) {
-                            TrimRightHandle(
-                                currentDurationMs = pos.timelineDurationMs,
-                                onGestureStart = onGestureStart,
-                                onDragDeltaMs = { deltaMs ->
-                                    onTrimClipEnd(pos.timelineDurationMs + deltaMs)
-                                }
-                            )
-                        }
-                    }
-                }
+                HardwareGlowLed(isOn = beatSnapEnabled, size = 22.dp)
+                Text(
+                    text = "MAGNET •\nBEAT-SNAP\n${if (beatSnapEnabled) "ON" else "OFF"}",
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    color = if (beatSnapEnabled) Color(0xFFE7E2DC) else TextMuted
+                )
             }
         }
 
-        // Controlli rapidi ordine / aggiungi / rimuovi clip (4 tasti fisici)
-        Spacer(modifier = Modifier.height(10.dp))
+        // Controlli rapidi ordine / aggiungi / rimuovi clip (4 tasti fisici uguali)
+        Spacer(modifier = Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1472,60 +1388,47 @@ private fun StudioTimelineCard(
                 onClick = onDeleteClip
             )
         }
-
-        Spacer(modifier = Modifier.height(14.dp))
-        EngravedHardwareDivider()
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Finestra retroilluminata vetro ambra WAVEFORM & BEAT GRID (Slide 3)
-        AmberWaveformWindow(
-            totalDurationMs = totalDurationMs,
-            playheadMs = playheadMs,
-            beatTimestampsMs = beatTimestampsMs,
-            energyBuckets = energyBuckets,
-            onScrub = onScrubTimeline
-        )
     }
 }
 
 @Composable
 private fun KnurledTrimHandle() {
-    val handleBrush = remember {
+    val steelBrush = remember {
         Brush.horizontalGradient(
-            listOf(Color(0xFF4B4743), Color(0xFF23201E), Color(0xFF47433F))
+            listOf(Color(0xFF474340), Color(0xFF8C8680), Color(0xFF33302D))
         )
     }
     Box(
         modifier = Modifier
-            .width(14.dp)
-            .height(90.dp)
+            .width(16.dp)
+            .height(96.dp)
             .shadow(8.dp, RoundedCornerShape(4.dp))
             .clip(RoundedCornerShape(4.dp))
             .drawWithCache {
                 val cr = CornerRadius(4.dp.toPx())
                 val coreBrush = Brush.verticalGradient(listOf(Color(0xFFFFCA8A), FlameOrange, Color(0xFFD64B00)))
-                val borderStroke = Stroke(width = 1.2.dp.toPx())
+                val borderStroke = Stroke(width = 1.dp.toPx())
                 onDrawBehind {
-                    drawRoundRect(brush = handleBrush, cornerRadius = cr)
-                    drawRoundRect(color = Color(0xFF060606), cornerRadius = cr, style = borderStroke)
+                    drawRoundRect(brush = steelBrush, cornerRadius = cr)
+                    drawRoundRect(color = Color(0xFF0A0908), cornerRadius = cr, style = borderStroke)
                     drawLine(
-                        color = Color.White.copy(alpha = 0.22f),
+                        color = Color.White.copy(alpha = 0.35f),
                         start = Offset(2f, 2f),
                         end = Offset(size.width - 2f, 2f),
-                        strokeWidth = 1.2f
+                        strokeWidth = 1.5f
                     )
-                    val coreW = 3.5.dp.toPx()
+                    val coreW = 4.dp.toPx()
                     val cx = (size.width - coreW) / 2f
                     drawRoundRect(
                         color = FlameOrange.copy(alpha = 0.45f),
-                        topLeft = Offset(cx - 1.5f, size.height * 0.1f),
-                        size = Size(coreW + 3f, size.height * 0.8f),
+                        topLeft = Offset(cx - 1.5f, size.height * 0.14f),
+                        size = Size(coreW + 3f, size.height * 0.72f),
                         cornerRadius = CornerRadius(2f)
                     )
                     drawRoundRect(
                         brush = coreBrush,
-                        topLeft = Offset(cx, size.height * 0.12f),
-                        size = Size(coreW, size.height * 0.76f),
+                        topLeft = Offset(cx, size.height * 0.16f),
+                        size = Size(coreW, size.height * 0.68f),
                         cornerRadius = CornerRadius(1.5f)
                     )
                 }
@@ -1540,9 +1443,9 @@ private fun TrimRightHandle(
     onDragDeltaMs: (Long) -> Unit
 ) {
     val density = LocalDensity.current
-    val handleBrush = remember {
+    val steelBrush = remember {
         Brush.horizontalGradient(
-            listOf(Color(0xFF4B4743), Color(0xFF23201E), Color(0xFF47433F))
+            listOf(Color(0xFF474340), Color(0xFF918B85), Color(0xFF33302D))
         )
     }
     var accumulatedPx by remember { mutableFloatStateOf(0f) }
@@ -1553,34 +1456,34 @@ private fun TrimRightHandle(
     Box(
         modifier = Modifier
             .width(18.dp)
-            .height(90.dp)
+            .height(96.dp)
             .shadow(8.dp, RoundedCornerShape(4.dp))
             .clip(RoundedCornerShape(4.dp))
             .drawWithCache {
                 val cr = CornerRadius(4.dp.toPx())
                 val coreBrush = Brush.verticalGradient(listOf(Color(0xFFFFCA8A), FlameOrange, Color(0xFFD64B00)))
-                val borderStroke = Stroke(width = 1.2.dp.toPx())
+                val borderStroke = Stroke(width = 1.dp.toPx())
                 onDrawBehind {
-                    drawRoundRect(brush = handleBrush, cornerRadius = cr)
-                    drawRoundRect(color = Color(0xFF060606), cornerRadius = cr, style = borderStroke)
+                    drawRoundRect(brush = steelBrush, cornerRadius = cr)
+                    drawRoundRect(color = Color(0xFF0A0908), cornerRadius = cr, style = borderStroke)
                     drawLine(
-                        color = Color.White.copy(alpha = 0.22f),
+                        color = Color.White.copy(alpha = 0.35f),
                         start = Offset(2f, 2f),
                         end = Offset(size.width - 2f, 2f),
-                        strokeWidth = 1.2f
+                        strokeWidth = 1.5f
                     )
-                    val coreW = 4.dp.toPx()
+                    val coreW = 4.5.dp.toPx()
                     val cx = (size.width - coreW) / 2f
                     drawRoundRect(
                         color = FlameOrange.copy(alpha = 0.5f),
-                        topLeft = Offset(cx - 2f, size.height * 0.1f),
-                        size = Size(coreW + 4f, size.height * 0.8f),
+                        topLeft = Offset(cx - 2f, size.height * 0.14f),
+                        size = Size(coreW + 4f, size.height * 0.72f),
                         cornerRadius = CornerRadius(2.5f)
                     )
                     drawRoundRect(
                         brush = coreBrush,
-                        topLeft = Offset(cx, size.height * 0.12f),
-                        size = Size(coreW, size.height * 0.76f),
+                        topLeft = Offset(cx, size.height * 0.16f),
+                        size = Size(coreW, size.height * 0.68f),
                         cornerRadius = CornerRadius(2f)
                     )
                 }
@@ -1618,61 +1521,90 @@ private fun SlipWindowSlider(
     val currentOnGestureStart by rememberUpdatedState(onGestureStart)
     val currentOnFractionChange by rememberUpdatedState(onFractionChange)
     val capBrush = remember {
-        Brush.horizontalGradient(listOf(Color(0xFF474340), Color(0xFF1F1D1B), Color(0xFF45413E)))
+        Brush.horizontalGradient(
+            0.0f to Color(0xFF474340),
+            0.35f to Color(0xFFA09992),
+            0.65f to Color(0xFF7D7771),
+            1.0f to Color(0xFF322F2C)
+        )
     }
+    val arrowPath = remember { Path() }
 
     BoxWithConstraints(
         modifier = modifier
-            .height(32.dp)
+            .height(34.dp)
     ) {
         val widthPx = constraints.maxWidth.toFloat()
-        val thumbW = 30.dp
+        val thumbW = 34.dp
         val thumbPx = with(density) { thumbW.toPx() }
         val usable = (widthPx - thumbPx).coerceAtLeast(1f)
         val offsetPx = (fraction.coerceIn(0f, 1f) * usable)
 
         RecessedHardwareWell(
-            cornerRadius = 8.dp,
+            cornerRadius = 9.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(22.dp)
+                .height(26.dp)
                 .align(Alignment.Center)
         ) {
-            // Tacche arancioni calibrate alle estremità della fessura (Slide 2)
+            // Frecce arancioni interne + 5 barre graduate su ciascuna estremità (Img 4)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val midY = size.height / 2f
+                val arrowCol = FlameOrange.copy(alpha = if (enabled) 0.92f else 0.25f)
+                // Freccia sinistra
+                arrowPath.reset()
+                arrowPath.moveTo(8f, midY)
+                arrowPath.lineTo(17f, midY - 5f)
+                arrowPath.lineTo(17f, midY + 5f)
+                arrowPath.close()
+                drawPath(arrowPath, arrowCol)
+
+                // Freccia destra
+                arrowPath.reset()
+                arrowPath.moveTo(size.width - 8f, midY)
+                arrowPath.lineTo(size.width - 17f, midY - 5f)
+                arrowPath.lineTo(size.width - 17f, midY + 5f)
+                arrowPath.close()
+                drawPath(arrowPath, arrowCol)
+
+                // 5 barre graduate interne
                 for (i in 0..4) {
-                    val lx = 8f + i * 7f
-                    val rx = size.width - 8f - i * 7f
-                    val alpha = if (enabled) 0.75f - i * 0.12f else 0.2f
-                    drawLine(FlameOrange.copy(alpha = alpha), Offset(lx, midY - 4f), Offset(lx, midY + 4f), 2f)
-                    drawLine(FlameOrange.copy(alpha = alpha), Offset(rx, midY - 4f), Offset(rx, midY + 4f), 2f)
+                    val lx = 22f + i * 6.5f
+                    val rx = size.width - 22f - i * 6.5f
+                    val barH = (5.5f - i * 0.7f).coerceAtLeast(2.2f)
+                    val alpha = if (enabled) 0.8f - i * 0.12f else 0.18f
+                    drawLine(FlameOrange.copy(alpha = alpha), Offset(lx, midY - barH), Offset(lx, midY + barH), 2f)
+                    drawLine(FlameOrange.copy(alpha = alpha), Offset(rx, midY - barH), Offset(rx, midY + barH), 2f)
                 }
+
+                // Binario centrale nero incassato
                 drawLine(
-                    color = FlameOrange.copy(alpha = if (enabled) 0.4f else 0.12f),
-                    start = Offset(44f, midY),
-                    end = Offset((size.width - 44f).coerceAtLeast(45f), midY),
-                    strokeWidth = 2f
+                    color = Color.Black,
+                    start = Offset(58f, midY),
+                    end = Offset((size.width - 58f).coerceAtLeast(60f), midY),
+                    strokeWidth = 4.5f,
+                    cap = StrokeCap.Round
                 )
             }
         }
 
+        // Cap acciaio spazzolato con fessura verticale nera centrale
         Box(
             modifier = Modifier
                 .offset { IntOffset(offsetPx.roundToInt(), 0) }
                 .align(Alignment.CenterStart)
                 .width(thumbW)
-                .height(28.dp)
-                .shadow(6.dp, RoundedCornerShape(5.dp))
+                .height(30.dp)
+                .shadow(7.dp, RoundedCornerShape(5.dp))
                 .background(capBrush, RoundedCornerShape(5.dp))
                 .border(1.dp, Color(0xFF060606), RoundedCornerShape(5.dp)),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .width(3.dp)
-                    .height(16.dp)
-                    .background(if (enabled) FlameOrange else TextMuted, RoundedCornerShape(1.5.dp))
+                    .width(2.5.dp)
+                    .height(22.dp)
+                    .background(Color(0xFF0C0B0A))
             )
         }
 
@@ -1680,6 +1612,13 @@ private fun SlipWindowSlider(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            currentOnGestureStart()
+                            val f = ((offset.x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
+                            currentOnFractionChange(f)
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDragStart = { offset ->
@@ -1713,39 +1652,56 @@ private fun AmberWaveformWindow(
     val amberGlassBrush = remember {
         Brush.radialGradient(
             colors = listOf(
-                Color(0xFFF59E2D),
-                Color(0xFFD67512),
-                Color(0xFF8A4106),
-                Color(0xFF2B1201)
+                Color(0xFFFFB74D),
+                Color(0xFFED8216),
+                Color(0xFFC25D08),
+                Color(0xFF7A3603)
             ),
-            radius = 900f
+            radius = 950f
         )
     }
-    val waveColor = remember { Color(0xFF1E1306) }
-    val beatColor = remember { Color(0xFF422204).copy(alpha = 0.55f) }
-    val playheadColor = remember { FlameOrange }
-    val tickColor = remember { Color(0xFF2A1604) }
+    val vignetteVBrush = remember {
+        Brush.verticalGradient(
+            0.0f to Color.Black.copy(alpha = 0.36f),
+            0.18f to Color.Transparent,
+            0.82f to Color.Transparent,
+            1.0f to Color.Black.copy(alpha = 0.36f)
+        )
+    }
+    val vignetteHBrush = remember {
+        Brush.horizontalGradient(
+            0.0f to Color.Black.copy(alpha = 0.32f),
+            0.12f to Color.Transparent,
+            0.88f to Color.Transparent,
+            1.0f to Color.Black.copy(alpha = 0.32f)
+        )
+    }
+    val waveColor = remember { Color(0xFF1F1205) }
+    val beatColor = remember { Color(0xFF542804).copy(alpha = 0.45f) }
+    val playheadColor = remember { Color(0xFFFF5500) }
+    val tickColor = remember { Color(0xFF2B1604) }
     val beatStrokePx = remember(density) { with(density) { 1.dp.toPx() } }
     val playheadStrokePx = remember(density) { with(density) { 2.5.dp.toPx() } }
+    val pointerPath = remember { Path() }
 
-    // Cornice hardware esterna del quadrante ambra (Slide 3)
+    // Cornice hardware esterna autonoma del quadrante ambra (Slide 03 / Img 2)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(6.dp, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF141312))
-            .border(1.5.dp, Color(0xFF070606), RoundedCornerShape(16.dp))
-            .padding(8.dp)
+            .shadow(10.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF1A1918))
+            .border(1.5.dp, Color(0xFF070606), RoundedCornerShape(18.dp))
+            .padding(horizontal = 10.dp, vertical = 10.dp)
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(90.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .height(116.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(amberGlassBrush)
-                    .border(2.dp, Color(0xFF070606), RoundedCornerShape(11.dp))
+                    .border(2.dp, Color(0xFF070606), RoundedCornerShape(12.dp))
                     .pointerInput(totalDurationMs) {
                         detectTapGestures { offset ->
                             if (totalDurationMs > 0L && size.width > 0) {
@@ -1767,29 +1723,31 @@ private fun AmberWaveformWindow(
                         val glarePath = Path().apply {
                             moveTo(0f, 0f)
                             lineTo(size.width * 0.42f, 0f)
-                            lineTo(size.width * 0.16f, size.height)
+                            lineTo(size.width * 0.14f, size.height)
                             lineTo(0f, size.height)
                             close()
                         }
                         val glareBrush = Brush.linearGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                            colors = listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
                             start = Offset(0f, 0f),
-                            end = Offset(size.width * 0.35f, size.height * 0.85f)
+                            end = Offset(size.width * 0.36f, size.height * 0.85f)
                         )
                         val dropGlowBrush = Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0xFFFFE0B2).copy(alpha = 0.45f), Color.Transparent)
+                            colors = listOf(Color.Transparent, Color(0xFFFFE5B4).copy(alpha = 0.72f), Color.Transparent)
                         )
                         onDrawWithContent {
                             drawContent()
-                            // Riflesso diagonale vetro stile Slide 3
+                            drawRect(brush = vignetteVBrush)
+                            drawRect(brush = vignetteHBrush)
+                            // Riflesso diagonale vetro stile Img 2
                             drawPath(path = glarePath, brush = glareBrush)
-                            // Linea DROP luminosa a ~35%
-                            val dropX = size.width * 0.35f
+                            // Linea DROP luminosa a ~70% come nella Img 2
+                            val dropX = size.width * 0.70f
                             drawLine(
                                 brush = dropGlowBrush,
-                                start = Offset(dropX, 14f),
+                                start = Offset(dropX, 16f),
                                 end = Offset(dropX, size.height - 14f),
-                                strokeWidth = 2f
+                                strokeWidth = 2.5f
                             )
                         }
                     }
@@ -1800,12 +1758,12 @@ private fun AmberWaveformWindow(
                     val midY = h / 2f
 
                     // Tacche millimetriche superiori e inferiori
-                    val totalTicks = 44
+                    val totalTicks = 48
                     for (i in 1 until totalTicks) {
                         val x = (i.toFloat() / totalTicks) * w
-                        val len = if (i % 4 == 0) 9f else 4.5f
-                        drawLine(tickColor, Offset(x, 0f), Offset(x, len), strokeWidth = 1.5f)
-                        drawLine(tickColor, Offset(x, h - len), Offset(x, h), strokeWidth = 1.5f)
+                        val len = if (i % 4 == 0) 10f else 5f
+                        drawLine(tickColor, Offset(x, 0f), Offset(x, len), strokeWidth = 1.4f)
+                        drawLine(tickColor, Offset(x, h - len), Offset(x, h), strokeWidth = 1.4f)
                     }
 
                     // Linee verticali sui beat musicali
@@ -1823,35 +1781,38 @@ private fun AmberWaveformWindow(
                         }
                     }
 
-                    // Forma d'onda ad alta densità (88 barre)
-                    val bars = 88
-                    val barW = (w / bars) * 0.62f
+                    // Forma d'onda ad altissima densità (148 barre sottili e nitide)
+                    val bars = 148
+                    val barW = (w / bars) * 0.54f
                     for (i in 0 until bars) {
                         val frac = i.toFloat() / bars.toFloat()
                         val energy = if (energyBuckets.isNotEmpty()) {
-                            val idx = (frac * (energyBuckets.size - 1)).toInt().coerceIn(0, energyBuckets.lastIndex)
-                            energyBuckets[idx].coerceIn(0.15f, 1f)
+                            val exact = frac * (energyBuckets.size - 1)
+                            val idx0 = exact.toInt().coerceIn(0, energyBuckets.lastIndex)
+                            val idx1 = (idx0 + 1).coerceIn(0, energyBuckets.lastIndex)
+                            val t = exact - idx0
+                            val interp = energyBuckets[idx0] * (1f - t) + energyBuckets[idx1] * t
+                            interp.coerceIn(0.10f, 1f)
                         } else {
-                            0.35f + 0.45f * abs(sin(i * 0.45f))
+                            0.28f + 0.52f * abs(sin(i * 0.34f))
                         }
-                        val amp = (h * 0.37f) * energy
+                        val amp = (h * 0.39f) * energy
                         val x = (i + 0.5f) * (w / bars) - barW / 2f
-                        drawRoundRect(
+                        drawRect(
                             color = waveColor,
                             topLeft = Offset(x, midY - amp),
-                            size = Size(barW, amp * 2f),
-                            cornerRadius = CornerRadius(1.5f, 1.5f)
+                            size = Size(barW, amp * 2f)
                         )
                     }
 
-                    // Playhead verticale arancione con puntale superiore
-                    val playFrac = if (totalDurationMs > 0L) (playheadMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                    // Playhead verticale arancione con puntale pentagonale superiore
+                    val playFrac = if (totalDurationMs > 0L) (playheadMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f) else 0.5f
                     val px = playFrac * w
                     drawLine(
-                        color = playheadColor.copy(alpha = 0.4f),
+                        color = playheadColor.copy(alpha = 0.42f),
                         start = Offset(px, 0f),
                         end = Offset(px, h),
-                        strokeWidth = playheadStrokePx * 2.2f
+                        strokeWidth = playheadStrokePx * 2.4f
                     )
                     drawLine(
                         color = playheadColor,
@@ -1859,31 +1820,85 @@ private fun AmberWaveformWindow(
                         end = Offset(px, h),
                         strokeWidth = playheadStrokePx
                     )
-                    drawCircle(
-                        color = Color(0xFFFFD8B0),
-                        radius = 4.5f,
-                        center = Offset(px, 5f)
-                    )
+                    pointerPath.reset()
+                    pointerPath.moveTo(px - 6f, 0f)
+                    pointerPath.lineTo(px + 6f, 0f)
+                    pointerPath.lineTo(px + 6f, 9f)
+                    pointerPath.lineTo(px, 16f)
+                    pointerPath.lineTo(px - 6f, 9f)
+                    pointerPath.close()
+                    drawPath(pointerPath, playheadColor)
+                }
+
+                // Etichetta interna DROP nella parte superiore destra
+                Text(
+                    text = "DROP",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFF2B1604),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 14.dp, end = 62.dp)
+                )
+
+                // Pillola centrale ◀ SCRUB ▶ con frecce laterali luminose (Img 2)
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("◀", fontSize = 11.sp, color = FlameOrange)
+                    Box(
+                        modifier = Modifier
+                            .shadow(6.dp, RoundedCornerShape(50))
+                            .background(Color(0xFF231F1D), RoundedCornerShape(50))
+                            .border(1.dp, Color(0xFF0A0807), RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "◀ SCRUB ▶",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp,
+                            color = Color(0xFFF3EFE9)
+                        )
+                    }
+                    Text("▶", fontSize = 11.sp, color = FlameOrange)
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Fascia inferiore della cornice con vite centrale 3D (fedele alla Slide 3)
+            // Fascia inferiore della cornice con tacche sinistra, vite centrale 3D, DROP / BEAT GRID (Img 2)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(26.dp)
                     .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("INTRO", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = TextMuted)
-                Canvas(modifier = Modifier.size(12.dp)) {
-                    draw3DScrew(Offset(size.width / 2f, size.height / 2f), 5.dp.toPx(), 40f)
+                Canvas(modifier = Modifier.width(105.dp).height(10.dp)) {
+                    for (i in 0..12) {
+                        val x = (i / 12f) * size.width
+                        val isMajor = i == 0 || i == 6 || i == 12
+                        drawLine(
+                            color = Color(0xFF7D766F),
+                            start = Offset(x, if (isMajor) 0f else 3f),
+                            end = Offset(x, size.height),
+                            strokeWidth = if (isMajor) 1.6f else 1f
+                        )
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("DROP", fontSize = 9.sp, fontWeight = FontWeight.Black, color = FlameOrange)
-                    Text("BEAT GRID", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+                Canvas(modifier = Modifier.size(15.dp)) {
+                    draw3DScrew(Offset(size.width / 2f, size.height / 2f), 6.5.dp.toPx(), 35f)
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("DROP", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5AEA7))
+                    Text("BEAT GRID", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5AEA7))
                 }
             }
         }
@@ -1938,7 +1953,7 @@ private fun StudioClipRackCard(
                     style = TabularNumberStyle.copy(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
-                        color = Color.White
+                        color = Color(0xFF120B05)
                     ),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
@@ -2008,35 +2023,14 @@ private fun StudioClipRackCard(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            AmberGlassDisplay(
-                modifier = Modifier.weight(1f),
-                cornerRadius = 14.dp,
-                onClick = onCycleMusicVolume
-            ) {
-                Column(
-                    modifier = Modifier.padding(vertical = 14.dp, horizontal = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "MUSICA",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 1.sp
-                        ),
-                        color = WarmAmber.copy(alpha = 0.85f)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "${(musicVolume * 100f).roundToInt()}%",
-                        style = amberLedGlowTextStyle(fontSize = 22.sp)
-                    )
-                    Text(
-                        text = "TOCCA PER VARIARE",
-                        fontSize = 8.sp,
-                        color = TextMuted
-                    )
-                }
-            }
+            DotMatrixAmberDisplay(
+                topText = "MUSICA",
+                bottomText = "${(musicVolume * 100f).roundToInt()}%",
+                onClick = onCycleMusicVolume,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(72.dp)
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -2135,7 +2129,7 @@ private fun RackTactilePad(
 ) {
     TactileHardwareButton(
         modifier = modifier,
-        height = 58.dp,
+        height = 62.dp,
         cornerRadius = 13.dp,
         ledState = ledOn,
         onClick = onClick
@@ -2172,21 +2166,6 @@ private fun MiniRackAction(
             color = if (enabled) TextPrimary else TextMuted.copy(alpha = 0.35f),
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun SmallStepArrow(
-    symbol: String,
-    onClick: () -> Unit
-) {
-    TactileHardwareButton(
-        modifier = Modifier.width(32.dp),
-        height = 32.dp,
-        cornerRadius = 8.dp,
-        onClick = onClick
-    ) {
-        Text(text = symbol, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Black)
     }
 }
 

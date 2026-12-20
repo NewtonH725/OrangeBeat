@@ -734,16 +734,16 @@ fun AnisotropicRotaryKnob(
 }
 
 /**
- * Fader orizzontale calibrato da banco mixer con scanalatura incassata, tacche illuminate
- * e cap 3D zigrinato con intarsio centrale arancione incandescente.
+ * Fader orizzontale calibrato da banco mixer con scanalatura a capsula incassata, 13 tacche
+ * calibrate e cap 3D largo a 6 nervature con intarsio centrale arancione incandescente.
  */
 @Composable
 fun CalibratedAnalogFader(
     fraction: Float,
-    tickCount: Int = 16,
+    tickCount: Int = 12,
     majorEvery: Int = 4,
     enabled: Boolean = true,
-    height: Dp = 54.dp,
+    height: Dp = 56.dp,
     onGestureStart: () -> Unit = {},
     onFractionChange: (Float) -> Unit
 ) {
@@ -752,15 +752,16 @@ fun CalibratedAnalogFader(
     val currentOnFractionChange by rememberUpdatedState(onFractionChange)
     val faderCapBrush = remember {
         Brush.horizontalGradient(
-            0.00f to Color(0xFF474340),
-            0.22f to Color(0xFF282624),
-            0.50f to Color(0xFF171615),
-            0.78f to Color(0xFF282624),
-            1.00f to Color(0xFF43403D)
+            0.00f to Color(0xFF4F4B48),
+            0.18f to Color(0xFF2D2B29),
+            0.50f to Color(0xFF1A1918),
+            0.82f to Color(0xFF2D2B29),
+            1.00f to Color(0xFF4A4643)
         )
     }
     val activeTickColor = remember { FlameOrange }
     val inactiveTickColor = remember { Color(0xFF56514C) }
+    val gripFractions = remember { floatArrayOf(0.13f, 0.24f, 0.35f, 0.65f, 0.76f, 0.87f) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -768,16 +769,33 @@ fun CalibratedAnalogFader(
             .height(height)
     ) {
         val widthPx = constraints.maxWidth.toFloat()
-        val thumbW = 36.dp
+        val thumbW = 44.dp
         val thumbPx = with(density) { thumbW.toPx() }
         val usable = (widthPx - thumbPx).coerceAtLeast(1f)
         val clampedFrac = fraction.coerceIn(0f, 1f)
         val thumbOffset = clampedFrac * usable
 
+        // Scanalatura a capsula scavata intorno al binario
+        RecessedHardwareWell(
+            cornerRadius = 7.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+                .align(Alignment.TopCenter)
+                .offset(y = 11.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .align(Alignment.Center)
+            )
+        }
+
         // Tacche calibrate inferiori + traccia luminosa attiva nella fessura
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val slotCenterY = size.height * 0.42f
-            val tickTop = size.height * 0.78f
+            val slotCenterY = with(density) { 18.dp.toPx() }
+            val tickTop = with(density) { 40.dp.toPx() }
             for (i in 0..tickCount) {
                 val tFrac = i.toFloat() / tickCount.toFloat()
                 val x = (thumbPx / 2f) + tFrac * usable
@@ -786,8 +804,8 @@ fun CalibratedAnalogFader(
                 drawLine(
                     color = if (isLit) activeTickColor else inactiveTickColor,
                     start = Offset(x, tickTop),
-                    end = Offset(x, tickTop + if (isMajor) 9f else 5f),
-                    strokeWidth = if (isMajor) 2.5f else 1.4f,
+                    end = Offset(x, tickTop + if (isMajor) 11f else 6f),
+                    strokeWidth = if (isMajor) 3f else 1.5f,
                     cap = StrokeCap.Round
                 )
             }
@@ -801,7 +819,7 @@ fun CalibratedAnalogFader(
             )
             if (enabled) {
                 drawLine(
-                    color = activeTickColor.copy(alpha = 0.75f),
+                    color = activeTickColor.copy(alpha = 0.78f),
                     start = Offset(thumbPx / 2f, slotCenterY),
                     end = Offset(thumbPx / 2f + thumbOffset, slotCenterY),
                     strokeWidth = 3f,
@@ -810,67 +828,64 @@ fun CalibratedAnalogFader(
             }
         }
 
-        // Scanalatura scavata intorno al binario
-        RecessedHardwareWell(
-            cornerRadius = 5.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(11.dp)
-                .align(Alignment.TopCenter)
-                .padding(top = 0.dp)
-                .offset(y = with(density) { (height.toPx() * 0.42f - 5.5.dp.toPx()).toDp() })
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .align(Alignment.Center)
-            )
-        }
-
-        // Cap 3D concavo zigrinato con intarsio centrale arancione
+        // Cap 3D concavo largo a 6 nervature con intarsio centrale arancione
         Box(
             modifier = Modifier
                 .offset { IntOffset(thumbOffset.roundToInt(), 0) }
                 .align(Alignment.TopStart)
-                .padding(top = 2.dp)
+                .padding(top = 1.dp)
                 .width(thumbW)
-                .height(38.dp)
+                .height(34.dp)
                 .shadow(8.dp, RoundedCornerShape(5.dp))
                 .clip(RoundedCornerShape(5.dp))
                 .drawWithCache {
                     val cr = CornerRadius(5.dp.toPx())
                     val borderStroke = Stroke(width = 1.2.dp.toPx())
                     val coreGrad = Brush.verticalGradient(
-                        colors = listOf(Color(0xFFFFCA8A), FlameOrange, Color(0xFFD64B00))
+                        colors = listOf(Color(0xFFFFD39B), FlameOrange, Color(0xFFD64B00))
                     )
+                    val topBevel = Color.White.copy(alpha = 0.24f)
+                    val ribHighlight = Color.White.copy(alpha = 0.10f)
+                    val ribShadow = Color(0xFF0A0908)
+                    val glowCoreColor = FlameOrange.copy(alpha = 0.45f)
                     onDrawBehind {
                         drawRoundRect(brush = faderCapBrush, cornerRadius = cr)
+                        drawLine(
+                            color = topBevel,
+                            start = Offset(3f, 1.5f),
+                            end = Offset(size.width - 3f, 1.5f),
+                            strokeWidth = 1.5f
+                        )
                         drawRoundRect(color = Color(0xFF070606), cornerRadius = cr, style = borderStroke)
-                        // Zigrinature laterali
-                        val gripPositions = listOf(0.18f, 0.30f, 0.70f, 0.82f)
-                        gripPositions.forEach { gf ->
-                            val gx = size.width * gf
+                        // 6 nervature 3D (3 sinistra + 3 destra)
+                        for (idx in gripFractions.indices) {
+                            val gx = size.width * gripFractions[idx]
                             drawLine(
-                                color = Color(0xFF0B0A09),
-                                start = Offset(gx, size.height * 0.16f),
-                                end = Offset(gx, size.height * 0.84f),
-                                strokeWidth = 2f
+                                color = ribShadow,
+                                start = Offset(gx, size.height * 0.14f),
+                                end = Offset(gx, size.height * 0.86f),
+                                strokeWidth = 2.2f
+                            )
+                            drawLine(
+                                color = ribHighlight,
+                                start = Offset(gx + 1.8f, size.height * 0.14f),
+                                end = Offset(gx + 1.8f, size.height * 0.86f),
+                                strokeWidth = 1f
                             )
                         }
                         // Intarsio arancione centrale incandescente
-                        val coreW = 4.dp.toPx()
+                        val coreW = 4.5.dp.toPx()
                         val coreX = (size.width - coreW) / 2f
                         drawRoundRect(
-                            color = FlameOrange.copy(alpha = 0.45f),
-                            topLeft = Offset(coreX - 2f, size.height * 0.10f),
-                            size = Size(coreW + 4f, size.height * 0.80f),
+                            color = glowCoreColor,
+                            topLeft = Offset(coreX - 2.5f, size.height * 0.08f),
+                            size = Size(coreW + 5f, size.height * 0.84f),
                             cornerRadius = CornerRadius(3f)
                         )
                         drawRoundRect(
                             brush = coreGrad,
-                            topLeft = Offset(coreX, size.height * 0.12f),
-                            size = Size(coreW, size.height * 0.76f),
+                            topLeft = Offset(coreX, size.height * 0.10f),
+                            size = Size(coreW, size.height * 0.80f),
                             cornerRadius = CornerRadius(2f)
                         )
                     }
@@ -881,6 +896,13 @@ fun CalibratedAnalogFader(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            currentOnGestureStart()
+                            val f = ((offset.x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
+                            currentOnFractionChange(f)
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDragStart = { offset ->
@@ -895,6 +917,620 @@ fun CalibratedAnalogFader(
                         }
                     }
             )
+        }
+    }
+}
+
+// ============================================================================
+// COMPONENTI SPECIFICI v4.3.0 (SWITCH PILLOLA, DISPLAY 7-SEGMENTI, DOT-MATRIX, TRASPORTO 3+1)
+// ============================================================================
+
+/**
+ * Switch ibrido incassato a capsula continua (stile Slide 01):
+ * - Il lato inattivo mostra testo inciso direttamente sul fondo scavato.
+ * - Il lato attivo è una pillola sporgente arancione incandescente (#FC6000).
+ */
+@Composable
+fun HybridPillSwitch(
+    isRightSelected: Boolean,
+    rightHasDraftLed: Boolean,
+    leftLabel: String,
+    rightLabel: String,
+    onSelectRight: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activePillBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFFFF8822), Color(0xFFFC6000), Color(0xFFD64B00))
+        )
+    }
+    val inactivePillColor = remember { Color(0xFF8C8680) }
+
+    RecessedHardwareWell(
+        cornerRadius = 50.dp,
+        modifier = modifier.height(46.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Lato sinistro (AUTO)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .then(
+                        if (!isRightSelected) {
+                            Modifier
+                                .shadow(6.dp, RoundedCornerShape(50))
+                                .drawWithCache {
+                                    val cr = CornerRadius(size.height / 2f)
+                                    val topHi = Color.White.copy(alpha = 0.25f)
+                                    val border = Stroke(1.dp.toPx())
+                                    onDrawBehind {
+                                        drawRoundRect(brush = activePillBrush, cornerRadius = cr)
+                                        drawLine(
+                                            color = topHi,
+                                            start = Offset(size.height * 0.45f, 1.5f),
+                                            end = Offset(size.width - size.height * 0.45f, 1.5f),
+                                            strokeWidth = 1.5f
+                                        )
+                                        drawRoundRect(color = Color(0xFF1A0900), cornerRadius = cr, style = border)
+                                    }
+                                }
+                        } else Modifier
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onSelectRight(false) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = leftLabel,
+                    color = if (!isRightSelected) Color(0xFFFFF8F2) else inactivePillColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.sp
+                )
+            }
+
+            // Lato destro (STUDIO DECK)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .then(
+                        if (isRightSelected) {
+                            Modifier
+                                .shadow(8.dp, RoundedCornerShape(50))
+                                .drawWithCache {
+                                    val cr = CornerRadius(size.height / 2f)
+                                    val topHi = Color.White.copy(alpha = 0.28f)
+                                    val border = Stroke(1.dp.toPx())
+                                    onDrawBehind {
+                                        drawRoundRect(brush = activePillBrush, cornerRadius = cr)
+                                        drawLine(
+                                            color = topHi,
+                                            start = Offset(size.height * 0.45f, 1.5f),
+                                            end = Offset(size.width - size.height * 0.45f, 1.5f),
+                                            strokeWidth = 1.5f
+                                        )
+                                        drawRoundRect(color = Color(0xFF1A0900), cornerRadius = cr, style = border)
+                                    }
+                                }
+                        } else Modifier
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onSelectRight(true) },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (rightHasDraftLed && !isRightSelected) {
+                        HardwareGlowLed(isOn = true, size = 6.dp)
+                    }
+                    Text(
+                        text = rightLabel,
+                        color = if (isRightSelected) Color(0xFFFFF8F2) else inactivePillColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val SEVEN_SEG_MASK = intArrayOf(
+    0b1111110, // 0
+    0b0110000, // 1
+    0b1101101, // 2
+    0b1111001, // 3
+    0b0110011, // 4
+    0b1011011, // 5
+    0b1011111, // 6
+    0b1110000, // 7
+    0b1111111, // 8
+    0b1111011  // 9
+)
+
+private fun sevenSegMaskForChar(c: Char): Int = when (c) {
+    in '0'..'9' -> SEVEN_SEG_MASK[c - '0']
+    '-' -> 0b0000001
+    else -> 0
+}
+
+/**
+ * Display LED ambra a 7 segmenti inclinati (zero-allocazioni in DrawScope) con segmenti fantasma
+ * "88:88.88 / 88:88.88" in #331D08 e cifre accese in #FFA733 + alone #FF7A00.
+ */
+@Composable
+fun SevenSegmentTimecodeDisplay(
+    timecodeText: String,
+    sectionLabel: String,
+    isSectionLedOn: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val ghostColor = remember { Color(0xFF331D08) }
+    val litColor = remember { Color(0xFFFFA733) }
+    val glowColor = remember { Color(0x66FF7A00) }
+    val sepColor = remember { Color(0xFFCC7618) }
+
+    AmberGlassDisplay(
+        cornerRadius = 10.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+            ) {
+                val pattern = "88:88.88 / 88:88.88"
+                val text = timecodeText.padEnd(pattern.length, ' ').take(pattern.length)
+                val totalSlots = pattern.length
+                val slotW = (size.width / totalSlots).coerceAtMost(size.height * 0.72f)
+                val startX = (size.width - slotW * totalSlots) / 2f
+                val h = size.height * 0.88f
+                val topY = (size.height - h) / 2f
+                val slant = h * 0.11f
+                val segT = (slotW * 0.19f).coerceIn(2.2f, 4.2f)
+                val padX = slotW * 0.16f
+
+                for (i in 0 until totalSlots) {
+                    val pChar = pattern[i]
+                    val c = text[i]
+                    val x0 = startX + i * slotW
+
+                    when (pChar) {
+                        ':' -> {
+                            val cx = x0 + slotW * 0.5f
+                            val isLit = c == ':'
+                            val col = if (isLit) litColor else ghostColor
+                            if (isLit) {
+                                drawCircle(glowColor, radius = segT * 1.15f, center = Offset(cx + slant * 0.3f, topY + h * 0.32f))
+                                drawCircle(glowColor, radius = segT * 1.15f, center = Offset(cx - slant * 0.3f, topY + h * 0.68f))
+                            }
+                            drawCircle(col, radius = segT * 0.62f, center = Offset(cx + slant * 0.3f, topY + h * 0.32f))
+                            drawCircle(col, radius = segT * 0.62f, center = Offset(cx - slant * 0.3f, topY + h * 0.68f))
+                        }
+                        '.' -> {
+                            val cx = x0 + slotW * 0.44f - slant * 0.45f
+                            val cy = topY + h - segT * 0.6f
+                            val isLit = c == '.'
+                            if (isLit) {
+                                drawCircle(glowColor, radius = segT * 1.2f, center = Offset(cx, cy))
+                            }
+                            drawCircle(if (isLit) litColor else ghostColor, radius = segT * 0.65f, center = Offset(cx, cy))
+                        }
+                        '/' -> {
+                            val isLit = c == '/'
+                            if (isLit) {
+                                drawLine(
+                                    color = glowColor,
+                                    start = Offset(x0 + slotW * 0.72f, topY + h * 0.12f),
+                                    end = Offset(x0 + slotW * 0.28f, topY + h * 0.88f),
+                                    strokeWidth = segT * 1.7f,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            drawLine(
+                                color = if (isLit) sepColor else ghostColor,
+                                start = Offset(x0 + slotW * 0.72f, topY + h * 0.12f),
+                                end = Offset(x0 + slotW * 0.28f, topY + h * 0.88f),
+                                strokeWidth = segT * 0.75f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        ' ' -> Unit
+                        else -> {
+                            val mask = sevenSegMaskForChar(c)
+                            val w = slotW - padX * 2f
+                            val midY = topY + h * 0.5f
+                            val xTopL = x0 + padX + slant
+                            val xTopR = xTopL + w
+                            val xMidL = x0 + padX + slant * 0.5f
+                            val xMidR = xMidL + w
+                            val xBotL = x0 + padX
+                            val xBotR = xBotL + w
+
+                            // Disegna prima tutti e 7 i segmenti fantasma, poi quelli accesi
+                            for (pass in 0..1) {
+                                val isLitPass = pass == 1
+                                for (seg in 0..6) {
+                                    val bit = 1 shl (6 - seg)
+                                    val lit = (mask and bit) != 0
+                                    if (isLitPass != lit) continue
+
+                                    val s = when (seg) {
+                                        0 -> Offset(xTopL + segT * 0.4f, topY) to Offset(xTopR - segT * 0.4f, topY)
+                                        1 -> Offset(xTopR, topY + segT * 0.45f) to Offset(xMidR, midY - segT * 0.45f)
+                                        2 -> Offset(xMidR, midY + segT * 0.45f) to Offset(xBotR, topY + h - segT * 0.45f)
+                                        3 -> Offset(xBotL + segT * 0.4f, topY + h) to Offset(xBotR - segT * 0.4f, topY + h)
+                                        4 -> Offset(xMidL, midY + segT * 0.45f) to Offset(xBotL, topY + h - segT * 0.45f)
+                                        5 -> Offset(xTopL, topY + segT * 0.45f) to Offset(xMidL, midY - segT * 0.45f)
+                                        else -> Offset(xMidL + segT * 0.4f, midY) to Offset(xMidR - segT * 0.4f, midY)
+                                    }
+                                    if (isLitPass) {
+                                        drawLine(
+                                            color = glowColor,
+                                            start = s.first,
+                                            end = s.second,
+                                            strokeWidth = segT * 1.9f,
+                                            cap = StrokeCap.Round
+                                        )
+                                    }
+                                    drawLine(
+                                        color = if (isLitPass) litColor else ghostColor,
+                                        start = s.first,
+                                        end = s.second,
+                                        strokeWidth = segT,
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                HardwareGlowLed(isOn = isSectionLedOn, size = 7.dp)
+                Text(
+                    text = sectionLabel,
+                    color = litColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.1.sp
+                )
+            }
+        }
+    }
+}
+
+private val DOT_MATRIX_FONT_5X7: Map<Char, IntArray> = mapOf(
+    'A' to intArrayOf(0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001),
+    'C' to intArrayOf(0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110),
+    'I' to intArrayOf(0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
+    'M' to intArrayOf(0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001),
+    'S' to intArrayOf(0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110),
+    'U' to intArrayOf(0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110),
+    '0' to intArrayOf(0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110),
+    '1' to intArrayOf(0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
+    '2' to intArrayOf(0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111),
+    '3' to intArrayOf(0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110),
+    '4' to intArrayOf(0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010),
+    '5' to intArrayOf(0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110),
+    '6' to intArrayOf(0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110),
+    '7' to intArrayOf(0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000),
+    '8' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110),
+    '9' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110),
+    '%' to intArrayOf(0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011),
+    '-' to intArrayOf(0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000),
+    ' ' to intArrayOf(0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000)
+)
+private val DOT_MATRIX_SPACE = intArrayOf(0, 0, 0, 0, 0, 0, 0)
+
+/**
+ * Display LED ambra a matrice di punti 5×7 (stile Slide 04 "MUSICA / 75%"),
+ * con cornice a doppia smussatura e zero allocazioni in DrawScope.
+ */
+@Composable
+fun DotMatrixAmberDisplay(
+    topText: String,
+    bottomText: String,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val dimDot = remember { Color(0xFF261808) }
+    val litDot = remember { Color(0xFFFFB74D) }
+    val glowDot = remember { Color(0x55FF7A00) }
+
+    RecessedHardwareWell(
+        cornerRadius = 10.dp,
+        modifier = modifier
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick
+                    )
+                } else Modifier
+            )
+    ) {
+        AmberGlassDisplay(
+            cornerRadius = 8.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                val lines = arrayOf(topText.uppercase(), bottomText.uppercase())
+                val rowHeight = size.height / 2f
+                val step = (rowHeight / 8.5f).coerceAtMost(size.width / 46f)
+                val dotR = (step * 0.36f).coerceAtLeast(1.1f)
+                val charW = step * 6f
+
+                for (lineIdx in 0..1) {
+                    val str = lines[lineIdx]
+                    val totalW = (str.length * charW - step).coerceAtLeast(1f)
+                    val startX = (size.width - totalW) / 2f
+                    val startY = lineIdx * rowHeight + (rowHeight - step * 6.5f) / 2f
+
+                    for (chIdx in str.indices) {
+                        val glyph = DOT_MATRIX_FONT_5X7[str[chIdx]] ?: DOT_MATRIX_SPACE
+                        val gx = startX + chIdx * charW
+                        for (r in 0..6) {
+                            val rowBits = glyph[r]
+                            val cy = startY + r * step
+                            for (c in 0..4) {
+                                val lit = ((rowBits shr (4 - c)) and 1) == 1
+                                val cx = gx + c * step
+                                if (lit) {
+                                    drawCircle(glowDot, radius = dotR * 1.9f, center = Offset(cx, cy))
+                                    drawCircle(litDot, radius = dotR, center = Offset(cx, cy))
+                                } else {
+                                    drawCircle(dimDot, radius = dotR * 0.82f, center = Offset(cx, cy))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class TransportIconKind { PREV, PLAY, PAUSE, NEXT, UNDO }
+
+@Composable
+private fun TransportWellKey(
+    iconKind: TransportIconKind,
+    enabled: Boolean,
+    cornerShape: RoundedCornerShape,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val iconColor = remember(enabled) {
+        if (enabled) Color(0xFFF3EFE9) else Color(0xFF5D5954)
+    }
+    val keyBrush = remember(isPressed, enabled) {
+        if (isPressed && enabled) {
+            Brush.verticalGradient(listOf(Color(0xFF1D1C1B), Color(0xFF282625)))
+        } else {
+            Brush.verticalGradient(listOf(Color(0xFF33302E), Color(0xFF201E1D), Color(0xFF171615)))
+        }
+    }
+    val undoPath = remember { Path() }
+
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(cornerShape)
+            .drawWithCache {
+                val topLeftCr = cornerShape.topStart.toPx(size, this)
+                val topRightCr = cornerShape.topEnd.toPx(size, this)
+                val topHighlight = Color.White.copy(alpha = if (isPressed) 0.04f else 0.14f)
+                onDrawBehind {
+                    drawRect(brush = keyBrush)
+                    if (!isPressed) {
+                        drawLine(
+                            color = topHighlight,
+                            start = Offset(topLeftCr.coerceAtLeast(4f), 1.5f),
+                            end = Offset(size.width - topRightCr.coerceAtLeast(4f), 1.5f),
+                            strokeWidth = 1.5f
+                        )
+                    }
+                }
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(18.dp)) {
+            val w = size.width
+            val h = size.height
+            when (iconKind) {
+                TransportIconKind.PREV -> {
+                    val barW = w * 0.16f
+                    drawRect(iconColor, topLeft = Offset(w * 0.14f, h * 0.20f), size = Size(barW, h * 0.60f))
+                    undoPath.reset()
+                    undoPath.moveTo(w * 0.84f, h * 0.18f)
+                    undoPath.lineTo(w * 0.34f, h * 0.50f)
+                    undoPath.lineTo(w * 0.84f, h * 0.82f)
+                    undoPath.close()
+                    drawPath(undoPath, iconColor)
+                }
+                TransportIconKind.PLAY -> {
+                    undoPath.reset()
+                    undoPath.moveTo(w * 0.24f, h * 0.16f)
+                    undoPath.lineTo(w * 0.84f, h * 0.50f)
+                    undoPath.lineTo(w * 0.24f, h * 0.84f)
+                    undoPath.close()
+                    drawPath(undoPath, iconColor)
+                }
+                TransportIconKind.PAUSE -> {
+                    val barW = w * 0.24f
+                    drawRect(iconColor, topLeft = Offset(w * 0.20f, h * 0.18f), size = Size(barW, h * 0.64f))
+                    drawRect(iconColor, topLeft = Offset(w * 0.56f, h * 0.18f), size = Size(barW, h * 0.64f))
+                }
+                TransportIconKind.NEXT -> {
+                    undoPath.reset()
+                    undoPath.moveTo(w * 0.16f, h * 0.18f)
+                    undoPath.lineTo(w * 0.66f, h * 0.50f)
+                    undoPath.lineTo(w * 0.16f, h * 0.82f)
+                    undoPath.close()
+                    drawPath(undoPath, iconColor)
+                    val barW = w * 0.16f
+                    drawRect(iconColor, topLeft = Offset(w * 0.70f, h * 0.20f), size = Size(barW, h * 0.60f))
+                }
+                TransportIconKind.UNDO -> {
+                    val strokeW = w * 0.13f
+                    drawArc(
+                        color = iconColor,
+                        startAngle = -90f,
+                        sweepAngle = 215f,
+                        useCenter = false,
+                        topLeft = Offset(w * 0.24f, h * 0.30f),
+                        size = Size(w * 0.56f, h * 0.54f),
+                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                    )
+                    drawLine(
+                        color = iconColor,
+                        start = Offset(w * 0.54f, h * 0.30f),
+                        end = Offset(w * 0.26f, h * 0.30f),
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round
+                    )
+                    undoPath.reset()
+                    undoPath.moveTo(w * 0.14f, h * 0.30f)
+                    undoPath.lineTo(w * 0.38f, h * 0.12f)
+                    undoPath.lineTo(w * 0.38f, h * 0.48f)
+                    undoPath.close()
+                    drawPath(undoPath, iconColor)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Gruppo trasporto meccanico 3+1 da piastra analogica (stile Slide 01):
+ * 3 tasti uniti in un'unica vaschetta incassata separati da fessure nere da 2dp,
+ * più 1 tasto Undo quadrato separato nella propria vaschetta a destra.
+ */
+@Composable
+fun JoinedTransportGroup(
+    isPlaying: Boolean,
+    canPrev: Boolean,
+    canPlayPause: Boolean,
+    canNext: Boolean,
+    canUndo: Boolean,
+    onPrev: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val leftShape = remember { RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 2.dp, bottomEnd = 2.dp) }
+    val midShape = remember { RoundedCornerShape(2.dp) }
+    val rightShape = remember { RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 8.dp, bottomEnd = 8.dp) }
+    val soloShape = remember { RoundedCornerShape(8.dp) }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RecessedHardwareWell(
+            cornerRadius = 10.dp,
+            modifier = Modifier
+                .weight(3f)
+                .fillMaxHeight()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                TransportWellKey(
+                    iconKind = TransportIconKind.PREV,
+                    enabled = canPrev,
+                    cornerShape = leftShape,
+                    onClick = onPrev,
+                    modifier = Modifier.weight(1f)
+                )
+                TransportWellKey(
+                    iconKind = if (isPlaying) TransportIconKind.PAUSE else TransportIconKind.PLAY,
+                    enabled = canPlayPause,
+                    cornerShape = midShape,
+                    onClick = onPlayPause,
+                    modifier = Modifier.weight(1f)
+                )
+                TransportWellKey(
+                    iconKind = TransportIconKind.NEXT,
+                    enabled = canNext,
+                    cornerShape = rightShape,
+                    onClick = onNext,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        RecessedHardwareWell(
+            cornerRadius = 10.dp,
+            modifier = Modifier
+                .width(62.dp)
+                .fillMaxHeight()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp)
+            ) {
+                TransportWellKey(
+                    iconKind = TransportIconKind.UNDO,
+                    enabled = canUndo,
+                    cornerShape = soloShape,
+                    onClick = onUndo,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
