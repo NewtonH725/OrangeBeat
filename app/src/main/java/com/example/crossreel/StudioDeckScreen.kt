@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -276,7 +277,9 @@ fun StudioDeckContent(
                         "CARICA ALMENO 2 CLIP VIDEO"
                     },
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (audioSession != null) {
@@ -285,7 +288,9 @@ fun StudioDeckContent(
                         "Genera l'anteprima AI in Studio prima di esportare"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -908,10 +913,17 @@ private fun StudioLiveMonitorCard(
         }
     }
 
-    // Sincronizzazione seek quando in pausa
-    LaunchedEffect(playheadMs, isPlaying, positions, isGenerating) {
-        if (!isGenerating && !isPlaying && positions.isNotEmpty()) {
-            val targetPos = StudioTimelineCore.findClipAtTimelineMs(positions, playheadMs) ?: return@LaunchedEffect
+    val latestPositions by rememberUpdatedState(positions)
+
+    val pauseSeekSignature = remember(playheadMs, positions) {
+        val p = StudioTimelineCore.findClipAtTimelineMs(positions, playheadMs)
+        listOf(playheadMs, p?.index ?: -1, p?.clip?.videoIndex ?: -1, p?.clip?.startTimeMs ?: 0L, p?.clip?.endTimeMs ?: 0L)
+    }
+
+    // Sincronizzazione seek quando in pausa (ignora cambi di volume/flash per non disturbare)
+    LaunchedEffect(pauseSeekSignature, isPlaying, isGenerating) {
+        if (!isGenerating && !isPlaying && latestPositions.isNotEmpty()) {
+            val targetPos = StudioTimelineCore.findClipAtTimelineMs(latestPositions, playheadMs) ?: return@LaunchedEffect
             val clipSpeed = targetPos.clip.speed.toFloat().coerceIn(0.25f, 4f)
             val offsetInTimeline = (playheadMs - targetPos.timelineStartMs).coerceAtLeast(0L)
             val offsetInClipMedia = (offsetInTimeline * clipSpeed).roundToLong()
@@ -930,10 +942,10 @@ private fun StudioLiveMonitorCard(
         }
     }
 
-    // Loop di play sincronizzato a ~30fps per aggiornare playhead, speed e audio per-clip
-    LaunchedEffect(isPlaying, positions) {
-        if (isPlaying && positions.isNotEmpty()) {
-            val startTarget = StudioTimelineCore.findClipAtTimelineMs(positions, playheadMs) ?: positions.first()
+    // Loop di play sincronizzato a ~30fps: legge latestPositions per aggiornare volume e speed live senza seek
+    LaunchedEffect(isPlaying, isGenerating) {
+        if (!isGenerating && isPlaying && latestPositions.isNotEmpty()) {
+            val startTarget = StudioTimelineCore.findClipAtTimelineMs(latestPositions, playheadMs) ?: latestPositions.first()
             val startSpeed = startTarget.clip.speed.toFloat().coerceIn(0.25f, 4f)
             val offsetInTl = (playheadMs - startTarget.timelineStartMs).coerceAtLeast(0L)
             val offsetMedia = (offsetInTl * startSpeed).roundToLong()
@@ -948,9 +960,11 @@ private fun StudioLiveMonitorCard(
             videoPlayer.playWhenReady = true
             musicPlayer.playWhenReady = true
 
-            while (isPlaying) {
-                val curIdx = videoPlayer.currentMediaItemIndex.coerceIn(0, positions.lastIndex)
-                val pos = positions[curIdx]
+            while (isPlaying && !isGenerating) {
+                val activePositions = latestPositions
+                if (activePositions.isEmpty()) break
+                val curIdx = videoPlayer.currentMediaItemIndex.coerceIn(0, activePositions.lastIndex)
+                val pos = activePositions[curIdx]
                 val clipSpeed = pos.clip.speed.toFloat().coerceIn(0.25f, 4f)
                 videoPlayer.setPlaybackParameters(PlaybackParameters(clipSpeed))
                 videoPlayer.volume = pos.clip.audioVolume.coerceIn(0f, 1f)
@@ -971,6 +985,15 @@ private fun StudioLiveMonitorCard(
         StudioTimelineCore.findClipAtTimelineMs(positions, playheadMs)
     }
     val currentClip = currentPosInfo?.clip
+
+    LaunchedEffect(currentClip?.audioVolume, currentClip?.speed, isGenerating) {
+        if (!isGenerating && currentClip != null) {
+            videoPlayer.volume = currentClip.audioVolume.coerceIn(0f, 1f)
+            videoPlayer.setPlaybackParameters(
+                PlaybackParameters(currentClip.speed.toFloat().coerceIn(0.25f, 4f))
+            )
+        }
+    }
     val relativeInClipMs = currentPosInfo?.let { (playheadMs - it.timelineStartMs).coerceAtLeast(0L) } ?: 0L
     val clipProgress = currentPosInfo?.let {
         if (it.timelineDurationMs > 0L) (relativeInClipMs.toFloat() / it.timelineDurationMs.toFloat()).coerceIn(0f, 1f) else 0f
@@ -1524,6 +1547,8 @@ private fun TrimRightHandle(
     }
     var accumulatedPx by remember { mutableFloatStateOf(0f) }
     val pxPer100Ms = remember(density) { with(density) { 10.dp.toPx() } }
+    val currentOnGestureStart by rememberUpdatedState(onGestureStart)
+    val currentOnDragDeltaMs by rememberUpdatedState(onDragDeltaMs)
 
     Box(
         modifier = Modifier
@@ -1560,11 +1585,11 @@ private fun TrimRightHandle(
                     )
                 }
             }
-            .pointerInput(currentDurationMs) {
+            .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = {
                         accumulatedPx = 0f
-                        onGestureStart()
+                        currentOnGestureStart()
                     },
                     onDragEnd = { accumulatedPx = 0f },
                     onDragCancel = { accumulatedPx = 0f }
@@ -1574,7 +1599,7 @@ private fun TrimRightHandle(
                     if (abs(accumulatedPx) >= pxPer100Ms) {
                         val steps = (accumulatedPx / pxPer100Ms).toInt()
                         accumulatedPx -= steps * pxPer100Ms
-                        onDragDeltaMs(steps * 100L)
+                        currentOnDragDeltaMs(steps * 100L)
                     }
                 }
             }
@@ -1590,6 +1615,8 @@ private fun SlipWindowSlider(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
+    val currentOnGestureStart by rememberUpdatedState(onGestureStart)
+    val currentOnFractionChange by rememberUpdatedState(onFractionChange)
     val capBrush = remember {
         Brush.horizontalGradient(listOf(Color(0xFF474340), Color(0xFF1F1D1B), Color(0xFF45413E)))
     }
@@ -1656,14 +1683,14 @@ private fun SlipWindowSlider(
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDragStart = { offset ->
-                                onGestureStart()
+                                currentOnGestureStart()
                                 val f = ((offset.x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
-                                onFractionChange(f)
+                                currentOnFractionChange(f)
                             }
                         ) { change, _ ->
                             change.consume()
                             val f = ((change.position.x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
-                            onFractionChange(f)
+                            currentOnFractionChange(f)
                         }
                     }
             )
@@ -1680,6 +1707,7 @@ private fun AmberWaveformWindow(
     onScrub: (Long) -> Unit
 ) {
     val density = LocalDensity.current
+    val currentOnScrub by rememberUpdatedState(onScrub)
 
     // Pre-allocazione di tutti i Brush/Stroke/Path fuori dal Canvas (zero allocazioni)
     val amberGlassBrush = remember {
@@ -1722,7 +1750,7 @@ private fun AmberWaveformWindow(
                         detectTapGestures { offset ->
                             if (totalDurationMs > 0L && size.width > 0) {
                                 val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                onScrub((totalDurationMs * frac).roundToLong())
+                                currentOnScrub((totalDurationMs * frac).roundToLong())
                             }
                         }
                     }
@@ -1731,7 +1759,7 @@ private fun AmberWaveformWindow(
                             change.consume()
                             if (totalDurationMs > 0L && size.width > 0) {
                                 val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                onScrub((totalDurationMs * frac).roundToLong())
+                                currentOnScrub((totalDurationMs * frac).roundToLong())
                             }
                         }
                     }

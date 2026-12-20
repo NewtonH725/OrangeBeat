@@ -6,6 +6,7 @@ import android.graphics.Shader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -39,6 +40,7 @@ import com.example.crossreel.ui.theme.*
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -363,8 +365,8 @@ fun HardwareGlowLed(
 ) {
     Canvas(modifier = modifier.size(size)) {
         val c = Offset(this.size.width / 2f, this.size.height / 2f)
-        val housingR = this.size.minDimension * 0.28f
-        val bloomR = this.size.minDimension * 0.5f
+        val housingR = minOf(this.size.width, this.size.height) * 0.28f
+        val bloomR = minOf(this.size.width, this.size.height) * 0.5f
 
         if (isOn) {
             drawCircle(
@@ -429,6 +431,7 @@ fun TactileHardwareButton(
 
     Box(
         modifier = modifier
+            .defaultMinSize(minWidth = 44.dp)
             .height(height)
             .clip(shape)
             .clickable(
@@ -514,9 +517,10 @@ fun TactileHardwareButton(
 
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.Center)
+                .height(height)
                 .offset { IntOffset(0, pressOffsetY.roundToPx()) }
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
             content = content
@@ -538,6 +542,9 @@ fun AnisotropicRotaryKnob(
 ) {
     val haptic = LocalHapticFeedback.current
     var lastIntPct by remember { mutableIntStateOf((value * 100f).roundToInt()) }
+    val currentValue by rememberUpdatedState(value)
+    val currentOnGestureStart by rememberUpdatedState(onGestureStart)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
 
     val activeArcColor = remember { FlameOrange }
     val inactiveTickColor = remember { Color(0xFF4B4641) }
@@ -549,31 +556,83 @@ fun AnisotropicRotaryKnob(
             .size(size)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
+                detectTapGestures { offset ->
+                    val cx = this.size.width / 2f
+                    val cy = this.size.height / 2f
+                    val dx = offset.x - cx
+                    val dy = offset.y - cy
+                    val dist = hypot(dx, dy)
+                    if (dist >= minOf(this.size.width, this.size.height) * 0.18f) {
+                        val rawDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
+                        val normDeg = if (rawDeg > 180f) rawDeg - 360f else rawDeg
+                        if (normDeg in -145f..145f) {
+                            val newVal = ((normDeg.coerceIn(-135f, 135f) + 135f) / 270f).coerceIn(0f, 1f)
+                            currentOnGestureStart()
+                            currentOnValueChange(newVal)
+                        }
+                    }
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                var workingValue = 0f
+                var prevAngleDeg: Float? = null
+                val fullDragPx = 150.dp.toPx()
+
                 detectDragGestures(
-                    onDragStart = { onGestureStart() }
-                ) { change, _ ->
+                    onDragStart = { startOffset ->
+                        currentOnGestureStart()
+                        workingValue = currentValue.coerceIn(0f, 1f)
+                        val dx = startOffset.x - this.size.width / 2f
+                        val dy = startOffset.y - this.size.height / 2f
+                        prevAngleDeg = if (hypot(dx, dy) >= minOf(this.size.width, this.size.height) * 0.18f) {
+                            Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                        } else null
+                    },
+                    onDragEnd = { prevAngleDeg = null },
+                    onDragCancel = { prevAngleDeg = null }
+                ) { change, dragAmount ->
                     change.consume()
                     val cx = this.size.width / 2f
                     val cy = this.size.height / 2f
                     val dx = change.position.x - cx
                     val dy = change.position.y - cy
-                    val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
-                    val normalized = if (angleDeg > 180f) angleDeg - 360f else angleDeg
-                    val clampedDeg = normalized.coerceIn(-135f, 135f)
-                    val newVal = ((clampedDeg + 135f) / 270f).coerceIn(0f, 1f)
-                    val pct = (newVal * 100f).roundToInt()
+                    val dist = hypot(dx, dy)
+
+                    var angularStep = 0f
+                    if (dist >= minOf(this.size.width, this.size.height) * 0.20f) {
+                        val curAngle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                        val prev = prevAngleDeg
+                        if (prev != null) {
+                            var delta = curAngle - prev
+                            while (delta > 180f) delta -= 360f
+                            while (delta < -180f) delta += 360f
+                            if (abs(delta) < 75f) {
+                                angularStep = delta / 270f
+                            }
+                        }
+                        prevAngleDeg = curAngle
+                    } else {
+                        prevAngleDeg = null
+                    }
+
+                    val linearStep = (-dragAmount.y + dragAmount.x * 0.45f) / fullDragPx
+                    val step = if (abs(angularStep) > abs(linearStep)) angularStep else linearStep
+                    workingValue = (workingValue + step).coerceIn(0f, 1f)
+
+                    val pct = (workingValue * 100f).roundToInt()
                     if (abs(pct - lastIntPct) >= 3) {
                         lastIntPct = pct
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
-                    onValueChange(newVal)
+                    currentOnValueChange(workingValue)
                 }
             },
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val c = Offset(this.size.width / 2f, this.size.height / 2f)
-            val outerR = this.size.minDimension / 2f - 4f
+            val outerR = minOf(this.size.width, this.size.height) / 2f - 4f
 
             // 1. Corona di 21 tacche radiali (con bloom arancione sulle attive)
             val totalTicks = 20
@@ -614,17 +673,19 @@ fun AnisotropicRotaryKnob(
                 center = Offset(c.x, c.y + 5f)
             )
 
-            // 3. Anello esterno zigrinato in alluminio anodizzato nero
+            // 3. Anello esterno zigrinato in alluminio anodizzato nero (ruota con la manopola)
             drawCircle(color = knurlRingColor, radius = bodyR, center = c)
-            val knurls = 36
-            for (k in 0 until knurls) {
-                val rad = Math.toRadians((k * (360f / knurls)).toDouble())
-                drawLine(
-                    color = knurlTickColor,
-                    start = Offset(c.x + (bodyR - 4f) * cos(rad).toFloat(), c.y + (bodyR - 4f) * sin(rad).toFloat()),
-                    end = Offset(c.x + bodyR * cos(rad).toFloat(), c.y + bodyR * sin(rad).toFloat()),
-                    strokeWidth = 1.6f
-                )
+            rotate(degrees = (value.coerceIn(0f, 1f) * 270f) - 135f, pivot = c) {
+                val knurls = 36
+                for (k in 0 until knurls) {
+                    val rad = Math.toRadians((k * (360f / knurls)).toDouble())
+                    drawLine(
+                        color = knurlTickColor,
+                        start = Offset(c.x + (bodyR - 4f) * cos(rad).toFloat(), c.y + (bodyR - 4f) * sin(rad).toFloat()),
+                        end = Offset(c.x + bodyR * cos(rad).toFloat(), c.y + bodyR * sin(rad).toFloat()),
+                        strokeWidth = 1.6f
+                    )
+                }
             }
 
             // 4. Faccia superiore tornita con SweepGradient anisotropico a 4 quadranti
@@ -687,6 +748,8 @@ fun CalibratedAnalogFader(
     onFractionChange: (Float) -> Unit
 ) {
     val density = LocalDensity.current
+    val currentOnGestureStart by rememberUpdatedState(onGestureStart)
+    val currentOnFractionChange by rememberUpdatedState(onFractionChange)
     val faderCapBrush = remember {
         Brush.horizontalGradient(
             0.00f to Color(0xFF474340),
@@ -821,14 +884,14 @@ fun CalibratedAnalogFader(
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDragStart = { offset ->
-                                onGestureStart()
+                                currentOnGestureStart()
                                 val f = ((offset.x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
-                                onFractionChange(f)
+                                currentOnFractionChange(f)
                             }
                         ) { change, _ ->
                             change.consume()
                             val f = ((change.position.x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
-                            onFractionChange(f)
+                            currentOnFractionChange(f)
                         }
                     }
             )
