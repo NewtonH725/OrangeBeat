@@ -1,5 +1,6 @@
 package com.example.crossreel
 
+import android.content.Context
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.net.Uri
@@ -56,10 +57,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.crossreel.ui.theme.*
 import kotlinx.coroutines.delay
@@ -193,18 +196,37 @@ fun StudioDeckContent(
     savedVideoUri: Uri?,
     onPickVideos: () -> Unit,
     onGenerateAiDraft: () -> Unit,
-    onClipsChanged: (List<EditClipPlan>) -> Unit,
+    onRecordUndoCheckpoint: () -> Unit,
+    onClipsChanged: (List<EditClipPlan>, Boolean) -> Unit,
     onUndo: () -> Unit,
     onToggleBeatSnap: () -> Unit,
     onCycleMusicVolume: () -> Unit,
     onExportReel: () -> Unit,
     onOpenSavedVideo: (Uri) -> Unit
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val tutorialPrefs = remember(context) {
+        context.getSharedPreferences(StudioGuideCore.PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    var showStudioTutorial by remember {
+        mutableStateOf(!tutorialPrefs.getBoolean(StudioGuideCore.PREF_SEEN_TOUR_V4, false))
+    }
+
+    fun dismissStudioTutorial() {
+        tutorialPrefs.edit().putBoolean(StudioGuideCore.PREF_SEEN_TOUR_V4, true).apply()
+        showStudioTutorial = false
+    }
+
     var selectedClipIndex by remember { mutableIntStateOf(0) }
     var playheadMs by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(false) }
     var showReplaceSheet by remember { mutableStateOf(false) }
+
+    if (showStudioTutorial) {
+        LaunchedEffect(Unit) { isPlaying = false }
+        StudioTutorialDialog(onDismiss = { dismissStudioTutorial() })
+    }
 
     val positions = remember(clips) { StudioTimelineCore.computeTimelinePositions(clips) }
     val totalDurationMs = remember(positions) { positions.lastOrNull()?.timelineEndMs ?: 0L }
@@ -233,6 +255,12 @@ fun StudioDeckContent(
         return videoMetadataList.getOrNull(videoIndex)?.durationMs ?: 6000L
     }
 
+    if (isGenerating && isPlaying) {
+        LaunchedEffect(isGenerating) {
+            isPlaying = false
+        }
+    }
+
     if (showReplaceSheet && activeClip != null) {
         ReplaceClipSourceSheet(
             videoUris = selectedVideos,
@@ -249,7 +277,7 @@ fun StudioDeckContent(
                     newSourceDurationMs = dur,
                     preferredCenterMs = preferredPeak
                 )
-                onClipsChanged(updated)
+                onClipsChanged(updated, true)
                 showReplaceSheet = false
             },
             onPickMoreVideos = {
@@ -295,6 +323,29 @@ fun StudioDeckContent(
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        isPlaying = false
+                        showStudioTutorial = true
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = PrimaryContainerColor.copy(alpha = 0.45f),
+                        contentColor = FlameOrange
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.height(36.dp)
+                ) {
+                    Text(
+                        text = "? GUIDA",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                        color = FlameOrange
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
 
                 OutlinedButton(
                     onClick = onPickVideos,
@@ -379,6 +430,18 @@ fun StudioDeckContent(
                 ) {
                     Text("SELEZIONA VIDEO", fontWeight = FontWeight.Black, color = Color.White)
                 }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showStudioTutorial = true },
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.65f))
+                ) {
+                    Text(
+                        text = "📖 SCOPRI COME FUNZIONA LO STUDIO",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = FlameOrange
+                    )
+                }
             }
         }
         return
@@ -399,6 +462,7 @@ fun StudioDeckContent(
         vfxPreset = selectedVfxPreset,
         playheadMs = playheadMs,
         isPlaying = isPlaying,
+        isGenerating = isGenerating,
         canUndo = canUndo,
         onPlayheadUpdated = { newPosMs, activeIdx ->
             playheadMs = newPosMs
@@ -458,12 +522,13 @@ fun StudioDeckContent(
                 selectedClipIndex = atPos.index
             }
         },
-        onSlipClip = { newStartMs ->
+        onGestureStart = onRecordUndoCheckpoint,
+        onSlipClip = { newStartMs, recordUndo ->
             val clip = activeClip ?: return@StudioTimelineCard
             isPlaying = false
             val srcDur = sourceDurationFor(clip.videoIndex)
             val updated = StudioTimelineCore.slipClip(clips, safeSelectedIndex, newStartMs, srcDur)
-            onClipsChanged(updated)
+            onClipsChanged(updated, recordUndo)
             // Posiziona playhead all'inizio della clip così il monitor mostra subito il nuovo frame
             activeClipPos?.let { playheadMs = it.timelineStartMs }
         },
@@ -482,20 +547,20 @@ fun StudioDeckContent(
             )
             if (updated != clips) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClipsChanged(updated)
+                onClipsChanged(updated, false)
             }
         },
         onMoveLeft = {
             if (safeSelectedIndex > 0) {
                 isPlaying = false
-                onClipsChanged(StudioTimelineCore.moveClip(clips, safeSelectedIndex, safeSelectedIndex - 1))
+                onClipsChanged(StudioTimelineCore.moveClip(clips, safeSelectedIndex, safeSelectedIndex - 1), true)
                 selectedClipIndex = safeSelectedIndex - 1
             }
         },
         onMoveRight = {
             if (safeSelectedIndex < clips.lastIndex) {
                 isPlaying = false
-                onClipsChanged(StudioTimelineCore.moveClip(clips, safeSelectedIndex, safeSelectedIndex + 1))
+                onClipsChanged(StudioTimelineCore.moveClip(clips, safeSelectedIndex, safeSelectedIndex + 1), true)
                 selectedClipIndex = safeSelectedIndex + 1
             }
         },
@@ -509,14 +574,14 @@ fun StudioDeckContent(
                     videoIndex = nextVideoIdx,
                     section = StudioTimelineCore.sectionForTimelineFraction(0.8f)
                 )
-            onClipsChanged(clips + newClip)
+            onClipsChanged(clips + newClip, true)
             selectedClipIndex = clips.size
         },
         onDeleteClip = {
             if (clips.size > 1) {
                 isPlaying = false
                 val updated = StudioTimelineCore.deleteClip(clips, safeSelectedIndex)
-                onClipsChanged(updated)
+                onClipsChanged(updated, true)
                 selectedClipIndex = safeSelectedIndex.coerceAtMost(updated.lastIndex)
             }
         }
@@ -532,6 +597,7 @@ fun StudioDeckContent(
             globalVfxPreset = selectedVfxPreset,
             musicVolume = musicVolume,
             hasSourceAudio = videoMetadataList.getOrNull(activeClip.videoIndex)?.hasAudio ?: true,
+            onGestureStart = onRecordUndoCheckpoint,
             onSpeedChange = { newSpeed ->
                 isPlaying = false
                 val srcDur = sourceDurationFor(activeClip.videoIndex)
@@ -542,10 +608,10 @@ fun StudioDeckContent(
                     sourceVideoDurationMs = srcDur,
                     preserveTimelineDuration = beatSnapEnabled
                 )
-                onClipsChanged(updated)
+                onClipsChanged(updated, false)
             },
             onClipAudioChange = { newVol ->
-                onClipsChanged(StudioTimelineCore.updateClipAudioVolume(clips, safeSelectedIndex, newVol))
+                onClipsChanged(StudioTimelineCore.updateClipAudioVolume(clips, safeSelectedIndex, newVol), false)
             },
             onCycleMusicVolume = onCycleMusicVolume,
             onReplace = {
@@ -562,16 +628,17 @@ fun StudioDeckContent(
                 val updated = StudioTimelineCore.splitClip(clips, safeSelectedIndex, offsetInClip)
                 if (updated.size > clips.size) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onClipsChanged(updated)
+                    onClipsChanged(updated, true)
                 }
             },
             onToggleFlash = {
                 onClipsChanged(
-                    StudioTimelineCore.toggleFlashOverride(clips, safeSelectedIndex, selectedVfxPreset)
+                    StudioTimelineCore.toggleFlashOverride(clips, safeSelectedIndex, selectedVfxPreset),
+                    true
                 )
             },
             onToggleKenBurns = {
-                onClipsChanged(StudioTimelineCore.toggleKenBurnsOverride(clips, safeSelectedIndex))
+                onClipsChanged(StudioTimelineCore.toggleKenBurnsOverride(clips, safeSelectedIndex), true)
             }
         )
     }
@@ -736,6 +803,7 @@ private fun StudioLiveMonitorCard(
     vfxPreset: VfxPreset,
     playheadMs: Long,
     isPlaying: Boolean,
+    isGenerating: Boolean,
     canUndo: Boolean,
     onPlayheadUpdated: (Long, Int) -> Unit,
     onTogglePlay: () -> Unit,
@@ -746,17 +814,45 @@ private fun StudioLiveMonitorCard(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val videoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
-    val musicPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    val videoPlayer = remember(context) {
+        val videoLoadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1500, 4000, 250, 500)
+            .setBackBuffer(0, false)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        ExoPlayer.Builder(context)
+            .setLoadControl(videoLoadControl)
+            .build()
+    }
+    val musicPlayer = remember(context) {
+        val audioLoadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1500, 4000, 250, 500)
+            .setBackBuffer(0, false)
+            .build()
+        ExoPlayer.Builder(context)
+            .setLoadControl(audioLoadControl)
+            .build()
+    }
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+    val surfaceHolderRef = remember { arrayOfNulls<Surface>(1) }
+    val cropMatrix = remember { Matrix() }
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
 
     val structureSignature = remember(clips, videoUris) {
         clips.map { Triple(it.videoIndex, it.startTimeMs, it.endTimeMs) } to videoUris.size
     }
 
-    // Ricostruisce la playlist video solo quando cambiano i tagli/indici
-    LaunchedEffect(structureSignature) {
+    // Ricostruisce la playlist video con debounce 110ms e rilascia i codec durante export/analisi AI
+    LaunchedEffect(structureSignature, isGenerating) {
+        if (isGenerating) {
+            videoPlayer.playWhenReady = false
+            videoPlayer.stop()
+            videoPlayer.clearMediaItems()
+            return@LaunchedEffect
+        }
+        if (videoPlayer.mediaItemCount > 0) {
+            delay(110L)
+        }
         val mediaItems = clips.mapNotNull { clip ->
             val uri = videoUris.getOrNull(clip.videoIndex) ?: return@mapNotNull null
             MediaItem.Builder()
@@ -773,8 +869,14 @@ private fun StudioLiveMonitorCard(
         videoPlayer.prepare()
     }
 
-    // Aggiorna la traccia musicale di anteprima
-    LaunchedEffect(audioSession?.audioSource?.resId, audioSession?.audioSource?.startOffsetMs, totalDurationMs) {
+    // Aggiorna la traccia musicale di anteprima (rilasciata durante export/analisi AI)
+    LaunchedEffect(audioSession?.audioSource?.resId, audioSession?.audioSource?.startOffsetMs, totalDurationMs, isGenerating) {
+        if (isGenerating) {
+            musicPlayer.playWhenReady = false
+            musicPlayer.stop()
+            musicPlayer.clearMediaItems()
+            return@LaunchedEffect
+        }
         val source = audioSession?.audioSource
         if (source != null && totalDurationMs > 0L) {
             val audioUri = Uri.parse("android.resource://${context.packageName}/${source.resId}")
@@ -801,7 +903,7 @@ private fun StudioLiveMonitorCard(
         musicPlayer.volume = musicVolume.coerceIn(0f, 1f)
     }
 
-    // Listener video size & fine riproduzione
+    // Listener video size, errori codec & fine riproduzione
     DisposableEffect(videoPlayer, musicPlayer) {
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(newSize: VideoSize) {
@@ -810,6 +912,13 @@ private fun StudioLiveMonitorCard(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && isPlaying) {
+                    onTogglePlay()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                android.util.Log.w("StudioLiveMonitor", "ExoPlayer preview error: ${error.message}")
+                if (isPlaying) {
                     onTogglePlay()
                 }
             }
@@ -827,6 +936,9 @@ private fun StudioLiveMonitorCard(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             videoPlayer.removeListener(listener)
+            videoPlayer.setVideoSurface(null)
+            surfaceHolderRef[0]?.release()
+            surfaceHolderRef[0] = null
             videoPlayer.release()
             musicPlayer.release()
         }
@@ -845,16 +957,15 @@ private fun StudioLiveMonitorCard(
             val maxScale = max(scaleX, scaleY)
             val finalScaleX = (maxScale * vw) / viewW
             val finalScaleY = (maxScale * vh) / viewH
-            val matrix = Matrix().apply {
-                setScale(finalScaleX, finalScaleY, viewW / 2f, viewH / 2f)
-            }
-            tv.setTransform(matrix)
+            cropMatrix.reset()
+            cropMatrix.setScale(finalScaleX, finalScaleY, viewW / 2f, viewH / 2f)
+            tv.setTransform(cropMatrix)
         }
     }
 
     // Sincronizzazione seek quando in pausa
-    LaunchedEffect(playheadMs, isPlaying, positions) {
-        if (!isPlaying && positions.isNotEmpty()) {
+    LaunchedEffect(playheadMs, isPlaying, positions, isGenerating) {
+        if (!isGenerating && !isPlaying && positions.isNotEmpty()) {
             val targetPos = StudioTimelineCore.findClipAtTimelineMs(positions, playheadMs) ?: return@LaunchedEffect
             val clipSpeed = targetPos.clip.speed.toFloat().coerceIn(0.25f, 4f)
             val offsetInTimeline = (playheadMs - targetPos.timelineStartMs).coerceAtLeast(0L)
@@ -973,13 +1084,18 @@ private fun StudioLiveMonitorCard(
                             TextureView(ctx).apply {
                                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                                        videoPlayer.setVideoSurface(Surface(surface))
+                                        surfaceHolderRef[0]?.release()
+                                        val s = Surface(surface)
+                                        surfaceHolderRef[0] = s
+                                        videoPlayer.setVideoSurface(s)
                                     }
 
                                     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
 
                                     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                                         videoPlayer.setVideoSurface(null)
+                                        surfaceHolderRef[0]?.release()
+                                        surfaceHolderRef[0] = null
                                         return true
                                     }
 
@@ -1132,7 +1248,8 @@ private fun StudioTimelineCard(
     energyBuckets: FloatArray,
     onSelectClip: (Int) -> Unit,
     onScrubTimeline: (Long) -> Unit,
-    onSlipClip: (Long) -> Unit,
+    onGestureStart: () -> Unit,
+    onSlipClip: (Long, Boolean) -> Unit,
     onTrimClipEnd: (Long) -> Unit,
     onMoveLeft: () -> Unit,
     onMoveRight: () -> Unit,
@@ -1142,6 +1259,9 @@ private fun StudioTimelineCard(
     val activeClip = clips.getOrNull(selectedClipIndex)
     val activePos = positions.getOrNull(selectedClipIndex)
     val listState = rememberLazyListState()
+    val thumbOverlayBrush = remember {
+        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
+    }
 
     LaunchedEffect(selectedClipIndex) {
         if (selectedClipIndex in clips.indices) {
@@ -1234,23 +1354,24 @@ private fun StudioTimelineCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SmallStepArrow("◀") {
-                        onSlipClip(activeClip.startTimeMs - 100L)
+                        onSlipClip(activeClip.startTimeMs - 100L, true)
                     }
                     SlipWindowSlider(
                         fraction = slipFrac,
                         enabled = sourceDurationMs > (activeClip.endTimeMs - activeClip.startTimeMs + 50L),
+                        onGestureStart = onGestureStart,
                         onFractionChange = { newFrac ->
                             val newStart = StudioTimelineCore.startTimeFromSlipFraction(
                                 clip = activeClip,
                                 sourceVideoDurationMs = sourceDurationMs,
                                 fraction = newFrac
                             )
-                            onSlipClip(newStart)
+                            onSlipClip(newStart, false)
                         },
                         modifier = Modifier.weight(1f)
                     )
                     SmallStepArrow("▶") {
-                        onSlipClip(activeClip.startTimeMs + 100L)
+                        onSlipClip(activeClip.startTimeMs + 100L, true)
                     }
                 }
 
@@ -1306,11 +1427,7 @@ private fun StudioTimelineCard(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
-                                        )
-                                    )
+                                    .background(thumbOverlayBrush)
                             )
                             Text(
                                 text = String.format(Locale.US, "CLIP %02d", index + 1),
@@ -1335,6 +1452,7 @@ private fun StudioTimelineCard(
                         if (isSelected) {
                             TrimRightHandle(
                                 currentDurationMs = pos.timelineDurationMs,
+                                onGestureStart = onGestureStart,
                                 onDragDeltaMs = { deltaMs ->
                                     onTrimClipEnd(pos.timelineDurationMs + deltaMs)
                                 }
@@ -1418,6 +1536,7 @@ private fun KnurledTrimHandle() {
 @Composable
 private fun TrimRightHandle(
     currentDurationMs: Long,
+    onGestureStart: () -> Unit = {},
     onDragDeltaMs: (Long) -> Unit
 ) {
     val density = LocalDensity.current
@@ -1438,7 +1557,10 @@ private fun TrimRightHandle(
             .border(1.dp, Color.Black, RoundedCornerShape(4.dp))
             .pointerInput(currentDurationMs) {
                 detectDragGestures(
-                    onDragStart = { accumulatedPx = 0f },
+                    onDragStart = {
+                        accumulatedPx = 0f
+                        onGestureStart()
+                    },
                     onDragEnd = { accumulatedPx = 0f },
                     onDragCancel = { accumulatedPx = 0f }
                 ) { change, dragAmount ->
@@ -1466,6 +1588,7 @@ private fun TrimRightHandle(
 private fun SlipWindowSlider(
     fraction: Float,
     enabled: Boolean,
+    onGestureStart: () -> Unit = {},
     onFractionChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1523,6 +1646,7 @@ private fun SlipWindowSlider(
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDragStart = { offset ->
+                                onGestureStart()
                                 val f = ((offset.x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
                                 onFractionChange(f)
                             }
@@ -1681,6 +1805,7 @@ private fun StudioClipRackCard(
     globalVfxPreset: VfxPreset,
     musicVolume: Float,
     hasSourceAudio: Boolean,
+    onGestureStart: () -> Unit,
     onSpeedChange: (Double) -> Unit,
     onClipAudioChange: (Float) -> Unit,
     onCycleMusicVolume: () -> Unit,
@@ -1752,6 +1877,7 @@ private fun StudioClipRackCard(
             Spacer(modifier = Modifier.height(6.dp))
             SpeedHardwareFader(
                 speed = clip.speed,
+                onGestureStart = onGestureStart,
                 onSpeedChange = onSpeedChange
             )
 
@@ -1770,6 +1896,7 @@ private fun StudioClipRackCard(
                     RotaryAudioKnob(
                         value = if (hasSourceAudio) clip.audioVolume else 0f,
                         enabled = hasSourceAudio,
+                        onGestureStart = onGestureStart,
                         onValueChange = onClipAudioChange
                     )
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1869,6 +1996,7 @@ private fun StudioClipRackCard(
 @Composable
 private fun SpeedHardwareFader(
     speed: Double,
+    onGestureStart: () -> Unit = {},
     onSpeedChange: (Double) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -1951,6 +2079,7 @@ private fun SpeedHardwareFader(
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDragStart = { offset ->
+                                onGestureStart()
                                 val f = ((offset.x - thumbPx / 2f) / usable).coerceIn(0f, 1f)
                                 val raw = StudioTimelineCore.MIN_SPEED +
                                     f * (StudioTimelineCore.MAX_SPEED - StudioTimelineCore.MIN_SPEED)
@@ -1992,6 +2121,7 @@ private fun SpeedHardwareFader(
 private fun RotaryAudioKnob(
     value: Float,
     enabled: Boolean,
+    onGestureStart: () -> Unit = {},
     onValueChange: (Float) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -2010,7 +2140,9 @@ private fun RotaryAudioKnob(
             .size(92.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
-                detectDragGestures { change, _ ->
+                detectDragGestures(
+                    onDragStart = { onGestureStart() }
+                ) { change, _ ->
                     change.consume()
                     val cx = size.width / 2f
                     val cy = size.height / 2f

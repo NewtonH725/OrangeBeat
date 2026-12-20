@@ -64,8 +64,18 @@ suspend fun analyzePoseAndSubject(context: Context, videoUri: Uri, durationMs: L
                 val timeMs = i * intervalMs
                 val timeUs = timeMs * 1000L
                 // Estrae solo frame scalati a 480x270 per prevenire OOM su video 4K
-                val bitmap = retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, 480, 270)
+                val rawBitmap = retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, 480, 270)
                     ?: continue
+
+                val bitmap = if (android.os.Build.VERSION.SDK_INT >= 26 &&
+                    rawBitmap.config == Bitmap.Config.HARDWARE
+                ) {
+                    val copy = rawBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    rawBitmap.recycle()
+                    copy ?: continue
+                } else {
+                    rawBitmap
+                }
                 
                 try {
                     val image = InputImage.fromBitmap(bitmap, 0)

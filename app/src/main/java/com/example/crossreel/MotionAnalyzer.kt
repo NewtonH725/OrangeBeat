@@ -43,9 +43,19 @@ class MotionAnalyzer {
                         MotionSadCore.FRAME_HEIGHT
                     ) ?: continue
 
+                    val readableBitmap = if (android.os.Build.VERSION.SDK_INT >= 26 &&
+                        scaled.config == android.graphics.Bitmap.Config.HARDWARE
+                    ) {
+                        val copy = scaled.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                        scaled.recycle()
+                        copy ?: continue
+                    } else {
+                        scaled
+                    }
+
                     try {
                         val pixels = IntArray(MotionSadCore.FRAME_WIDTH * MotionSadCore.FRAME_HEIGHT)
-                        scaled.getPixels(
+                        readableBitmap.getPixels(
                             pixels,
                             0,
                             MotionSadCore.FRAME_WIDTH,
@@ -57,7 +67,7 @@ class MotionAnalyzer {
                         argbFrames.add(pixels)
                         timestampsMs.add(timeMs)
                     } finally {
-                        scaled.recycle()
+                        readableBitmap.recycle()
                     }
                 }
 

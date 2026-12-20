@@ -93,6 +93,13 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            StudioThumbnailLoader.clearCache()
+        }
+    }
 }
 
 @Composable
@@ -171,9 +178,10 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var savedVideoUri by remember { mutableStateOf<Uri?>(null) }
     var showShootingGuide by remember { mutableStateOf(false) }
 
-    // Stato condiviso tra modalità AUTO e STUDIO DECK (con cache analisi AI per zero rianalisi)
+    // Stato condiviso tra modalità AUTO e STUDIO DECK (cache ConcurrentHashMap 100% thread-safe)
     var isStudioMode by remember { mutableStateOf(false) }
-    val analyzedVideoCache = remember { mutableStateMapOf<Uri, VideoMetadata>() }
+    val analyzedVideoCache = remember { java.util.concurrent.ConcurrentHashMap<Uri, VideoMetadata>() }
+    var analyzedCacheVersion by remember { mutableIntStateOf(0) }
     var studioClips by remember { mutableStateOf<List<EditClipPlan>>(emptyList()) }
     var studioUndoStack by remember { mutableStateOf<List<List<EditClipPlan>>>(emptyList()) }
     var studioAudioSession by remember { mutableStateOf<AndroidAudioSession?>(null) }
@@ -182,9 +190,17 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var isGenerating by remember { mutableStateOf(false) }
     var generationStatus by remember { mutableStateOf("") }
 
-    fun updateStudioClipsWithUndo(newClips: List<EditClipPlan>) {
-        if (newClips == studioClips) return
+    fun recordStudioUndoCheckpoint() {
+        if (studioClips.isEmpty()) return
+        if (studioUndoStack.lastOrNull() == studioClips) return
         studioUndoStack = (studioUndoStack + listOf(studioClips)).takeLast(25)
+    }
+
+    fun updateStudioClips(newClips: List<EditClipPlan>, recordUndo: Boolean = true) {
+        if (newClips == studioClips) return
+        if (recordUndo) {
+            recordStudioUndoCheckpoint()
+        }
         studioClips = newClips
     }
 
@@ -450,6 +466,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 selectedVideos = validUris
                 totalUsableSourceMs = accumulatedUsableMs
                 detectedOutputFps = extractedFps ?: VideoEditor.DEFAULT_OUTPUT_FPS
+                analyzedCacheVersion++
                 if (validUris.isEmpty()) {
                     studioClips = emptyList()
                     studioUndoStack = emptyList()
@@ -597,6 +614,9 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 newlyEnriched.forEach { enriched ->
                     analyzedVideoCache[enriched.uri] = enriched
                 }
+                withContext(Dispatchers.Main) {
+                    analyzedCacheVersion++
+                }
             }
 
             return baseMeta.map { analyzedVideoCache[it.uri] ?: it }
@@ -651,6 +671,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
                     sourceDurationsMs = baseMeta.map { it.durationMs },
                     targetDurationMs = selectedDuration * 1000L
                 )
+                analyzedCacheVersion++
             }
             if (isStudioMode && selectedVideos.isNotEmpty() && studioAudioSession == null) {
                 studioAudioSession = AndroidAudioEngine.prepareSession(
@@ -1352,7 +1373,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
             // ================================================================
             // MODALITÀ STUDIO DECK (EDITOR MANUALE / IBRIDO + CACHE AI)
             // ================================================================
-            val cachedMetaList = remember(selectedVideos, analyzedVideoCache.size) {
+            val cachedMetaList = remember(selectedVideos, analyzedCacheVersion) {
                 selectedVideos.map { uri ->
                     analyzedVideoCache[uri] ?: VideoMetadata(uri = uri, durationMs = 5000L)
                 }
@@ -1397,7 +1418,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
                         }
                     }
                 },
-                onClipsChanged = { newClips -> updateStudioClipsWithUndo(newClips) },
+                onRecordUndoCheckpoint = { recordStudioUndoCheckpoint() },
+                onClipsChanged = { newClips, recordUndo -> updateStudioClips(newClips, recordUndo) },
                 onUndo = { undoStudioClips() },
                 onToggleBeatSnap = { beatSnapEnabled = !beatSnapEnabled },
                 onCycleMusicVolume = {

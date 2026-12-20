@@ -291,7 +291,9 @@ class VideoEditor(private val context: Context) {
             )
 
             // Mixiamo video e audio (forceAudioTrack solo se almeno una clip ha audio originale attivo)
+            // Tone-mapping OpenGL automatico per clip 10-bit HDR (es. Google Pixel) -> 8-bit SDR
             val compositionBuilder = Composition.Builder(listOf(videoSequence, audioSequence))
+                .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
             if (anyClipAudioActive) {
                 compositionBuilder.experimentalSetForceAudioTrack(true)
             }
