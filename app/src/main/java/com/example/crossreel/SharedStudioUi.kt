@@ -85,16 +85,21 @@ fun GenerationProgressCard(
 fun ExportReadyBanner(
     text: String,
     showPlayIcon: Boolean = true,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(24.dp),
-        color = PrimaryContainerColor,
-        border = BorderStroke(1.5.dp, FlameOrange)
+        color = if (enabled) PrimaryContainerColor else SurfaceContainerLow,
+        border = BorderStroke(
+            width = if (enabled) 1.5.dp else 1.dp,
+            color = if (enabled) FlameOrange else OutlineVariantColor
+        )
     ) {
         Row(
             modifier = Modifier.padding(18.dp),
@@ -105,7 +110,7 @@ fun ExportReadyBanner(
                 Icon(
                     painter = painterResource(id = R.drawable.ic_play_arrow),
                     contentDescription = "Apri video",
-                    tint = FlameOrange,
+                    tint = if (enabled) FlameOrange else TextMuted,
                     modifier = Modifier.size(28.dp)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
@@ -116,7 +121,7 @@ fun ExportReadyBanner(
                     fontWeight = FontWeight.Black,
                     letterSpacing = 1.sp
                 ),
-                color = Color.White
+                color = if (enabled) Color.White else TextMuted
             )
         }
     }

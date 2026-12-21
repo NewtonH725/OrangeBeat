@@ -13,14 +13,14 @@ android {
     // - Z (versionPatch): Incrementa (+1) solo per bug fix, correzioni e upgrade minori.
     val versionMajor = 4 // Incrementa SOLO per introduzione di nuove funzionalità (v4.0.0 Studio Deck Analogico + Anteprima Live & Cache Analisi AI)
     val versionMinor = 3 // Incrementa per upgrade sostanziosi e più importanti (v4.3.0 Restyling 1:1 Hardware Analogico Studio Deck su Slide Guida)
-    val versionPatch = 1 // Incrementa per bug fix e upgrade minori (v4.3.1 Studio & Schemino Clip Ideali nella Guida Riprese AI + refactoring)
+    val versionPatch = 2 // Incrementa per bug fix e upgrade minori (v4.3.2 Terzo tasto persistente per visualizzare il reel esportato in Modalità Auto)
 
     defaultConfig {
         applicationId = "com.example.crossreel"
         minSdk = 35
         targetSdk = 37
-        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 40301 per v4.3.1
-        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v4.3.1"
+        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 40302 per v4.3.2
+        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v4.3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

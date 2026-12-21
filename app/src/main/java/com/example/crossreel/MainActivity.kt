@@ -468,11 +468,14 @@ fun MainScreen(modifier: Modifier = Modifier) {
         initialStatus: String,
         settingsLabel: () -> String,
         editPlanJsonProvider: () -> String? = { null },
+        clearSavedVideo: Boolean = true,
         block: suspend () -> Unit
     ) {
         if (isGenerating) return
         isGenerating = true
-        savedVideoUri = null
+        if (clearSavedVideo) {
+            savedVideoUri = null
+        }
         generationStatus = initialStatus
         scope.launch {
             try {
@@ -648,7 +651,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
                         initialStatus = "PREPARAZIONE ANTEPRIMA AI...",
                         settingsLabel = {
                             "studio_preview orientamento=${selectedOrientation.name}, regia=${selectedDirectorStyle.name}, clip=${selectedVideos.size}, durata=${selectedDuration}s"
-                        }
+                        },
+                        clearSavedVideo = false
                     ) {
                         prepareAiStudioDraft { status -> generationStatus = status }
                         isStudioMode = true
@@ -688,7 +692,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 onGenerateAiDraft = {
                     launchStudioTask(
                         initialStatus = "GENERAZIONE TAGLI AI IN STUDIO...",
-                        settingsLabel = { "studio_ai_draft clip=${selectedVideos.size}, durata=${selectedDuration}s" }
+                        settingsLabel = { "studio_ai_draft clip=${selectedVideos.size}, durata=${selectedDuration}s" },
+                        clearSavedVideo = false
                     ) {
                         prepareAiStudioDraft { status -> generationStatus = status }
                         generationStatus = ""

@@ -394,6 +394,19 @@ fun AutoDeckContent(
                 )
             )
         }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        ExportReadyBanner(
+            text = if (savedVideoUri != null) {
+                "REEL ESPORTATO! TOCCA PER GUARDARLO"
+            } else {
+                "VISUALIZZA REEL ESPORTATO"
+            },
+            showPlayIcon = true,
+            enabled = savedVideoUri != null,
+            onClick = { savedVideoUri?.let(onOpenSavedVideo) }
+        )
     }
 
     if (selectedVideos.size < 2 && !isGenerating) {
@@ -405,38 +418,31 @@ fun AutoDeckContent(
         )
     }
 
-    if (savedVideoUri != null && !isGenerating) {
-        Spacer(modifier = Modifier.height(20.dp))
-        ExportReadyBanner(
-            text = "REEL PRONTO! TOCCA QUI PER GUARDARLO",
-            showPlayIcon = true,
-            onClick = { onOpenSavedVideo(savedVideoUri) }
-        )
-
-        if (hasStudioDraft) {
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onSwitchToStudio,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, FlameOrange),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = SurfaceContainer,
-                    contentColor = FlameOrange
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-            ) {
-                Text(
-                    text = "MODIFICA QUESTO REEL IN STUDIO DECK",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.8.sp
-                    )
+    if (savedVideoUri != null && !isGenerating && hasStudioDraft) {
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = onSwitchToStudio,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, FlameOrange),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = SurfaceContainer,
+                contentColor = FlameOrange
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+        ) {
+            Text(
+                text = "MODIFICA QUESTO REEL IN STUDIO DECK",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.8.sp
                 )
-            }
+            )
         }
-    } else if (generationStatus.isNotEmpty() && !isGenerating && generationStatus.startsWith("ERRORE")) {
+    }
+
+    if (generationStatus.isNotEmpty() && !isGenerating && generationStatus.startsWith("ERRORE")) {
         Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = generationStatus,
