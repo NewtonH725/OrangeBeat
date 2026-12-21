@@ -1,7 +1,7 @@
 package com.example.crossreel.desktop
 
-import com.example.crossreel.AudioCatalogCore
 import com.example.crossreel.AudioSlicePlan
+import com.example.crossreel.BagHistoryStore
 import com.example.crossreel.BundledTrackSpec
 import com.example.crossreel.MusicGenre
 import com.example.crossreel.OnsetAudioAnalyzerCore
@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.lang.ProcessBuilder.Redirect
 import java.util.Properties
 
 data class DesktopAudioSession(
@@ -37,31 +38,41 @@ object DesktopAudioManager {
 
         val (spec, variationSeed, audioFile) = withContext(Dispatchers.IO) {
             val props = loadHistory()
-            val bagRaw = props.getProperty("bag_${genre.key}", "")
-            val currentBag = bagRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            val lastPicked = props.getProperty("last_${genre.key}", "").takeIf { it.isNotBlank() }
+            val store = object : BagHistoryStore {
+                override fun readBagIds(genreKey: String): List<String> =
+                    props.getProperty("bag_$genreKey", "")
+                        .split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
 
-            val pick = ShuffleBagSelector.selectNextTrack(
-                genre = genre,
-                currentBagIds = currentBag,
-                lastPickedId = lastPicked
-            )
-            val seed = props.getProperty("seed_${pick.track.id}", "0").toIntOrNull() ?: 0
+                override fun readLastPickedId(genreKey: String): String? =
+                    props.getProperty("last_$genreKey", "").takeIf { it.isNotBlank() }
 
-            props.setProperty("bag_${genre.key}", pick.remainingBagIds.joinToString(","))
-            props.setProperty("last_${genre.key}", pick.lastPickedId)
-            props.setProperty("seed_${pick.track.id}", (seed + 1).toString())
+                override fun readVariationSeed(trackId: String): Int =
+                    props.getProperty("seed_$trackId", "0").toIntOrNull() ?: 0
+
+                override fun saveSelection(
+                    genreKey: String,
+                    remainingBagIds: List<String>,
+                    lastPickedId: String,
+                    trackId: String,
+                    nextVariationSeed: Int
+                ) {
+                    props.setProperty("bag_$genreKey", remainingBagIds.joinToString(","))
+                    props.setProperty("last_$genreKey", lastPickedId)
+                    props.setProperty("seed_$trackId", nextVariationSeed.toString())
+                }
+            }
+            val pick = ShuffleBagSelector.selectNextTrackWithHistory(genre, store)
             saveHistory(props)
 
             val file = extractBundledTrack(pick.track)
                 ?: error("Risorsa audio mancante nel pacchetto: raw/${pick.track.rawName}.mp3")
 
-            Triple(pick.track, seed, file)
+            Triple(pick.track, pick.variationSeed, file)
         }
 
-        val slicePlan = withContext(Dispatchers.Default) {
-            analyzeWithFfmpeg(audioFile, spec.nominalBpm, targetDurationMs, variationSeed)
-        }
+        val slicePlan = analyzeWithFfmpeg(audioFile, spec.nominalBpm, targetDurationMs, variationSeed)
 
         return DesktopAudioSession(
             spec = spec,
@@ -85,52 +96,52 @@ object DesktopAudioManager {
         return target
     }
 
-    private fun analyzeWithFfmpeg(
+    private suspend fun analyzeWithFfmpeg(
         audioFile: File,
         nominalBpm: Int,
         targetDurationMs: Long,
         variationSeed: Int
     ): AudioSlicePlan {
         val ffmpeg = FfmpegLocator.findFfmpeg()
-            ?: return OnsetAudioAnalyzerCore.buildOptimalSlicePlan(
-                accumulator = OnsetAudioAnalyzerCore.FeatureAccumulator(),
-                targetDurationMs = targetDurationMs,
-                nominalBpm = nominalBpm,
-                variationSeed = variationSeed
-            )
+            ?: return OnsetAudioAnalyzerCore.buildFallbackSlicePlan(nominalBpm, targetDurationMs)
 
-        return try {
-            val process = ProcessBuilder(
-                ffmpeg,
-                "-v", "quiet",
-                "-i", audioFile.absolutePath,
-                "-vn",
-                "-ac", "1",
-                "-ar", "44100",
-                "-f", "s16le",
-                "pipe:1"
-            ).start()
+        val accumulator = withContext(Dispatchers.IO) {
+            var process: Process? = null
+            try {
+                process = ProcessBuilder(
+                    ffmpeg,
+                    "-v", "quiet",
+                    "-i", audioFile.absolutePath,
+                    "-vn",
+                    "-ac", "1",
+                    "-ar", "44100",
+                    "-f", "s16le",
+                    "pipe:1"
+                )
+                    .redirectError(Redirect.DISCARD)
+                    .start()
 
-            val accumulator = OnsetAudioAnalyzerCore.FeatureAccumulator(sampleRate = 44100, channelCount = 1)
-            val buffer = ByteArray(16 * 1024)
-            process.inputStream.use { input ->
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    accumulator.feedPcmChunk(buffer, read)
+                val acc = OnsetAudioAnalyzerCore.FeatureAccumulator(sampleRate = 44100, channelCount = 1)
+                val buffer = ByteArray(16 * 1024)
+                process.inputStream.use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        acc.feedPcmChunk(buffer, read)
+                    }
                 }
+                process.waitFor()
+                acc
+            } catch (_: Exception) {
+                null
+            } finally {
+                process?.destroyForcibly()
             }
-            process.waitFor()
+        } ?: return OnsetAudioAnalyzerCore.buildFallbackSlicePlan(nominalBpm, targetDurationMs)
 
+        return withContext(Dispatchers.Default) {
             OnsetAudioAnalyzerCore.buildOptimalSlicePlan(
                 accumulator = accumulator,
-                targetDurationMs = targetDurationMs,
-                nominalBpm = nominalBpm,
-                variationSeed = variationSeed
-            )
-        } catch (_: Exception) {
-            OnsetAudioAnalyzerCore.buildOptimalSlicePlan(
-                accumulator = OnsetAudioAnalyzerCore.FeatureAccumulator(),
                 targetDurationMs = targetDurationMs,
                 nominalBpm = nominalBpm,
                 variationSeed = variationSeed

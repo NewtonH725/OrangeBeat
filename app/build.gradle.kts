@@ -13,14 +13,14 @@ android {
     // - Z (versionPatch): Incrementa (+1) solo per bug fix, correzioni e upgrade minori.
     val versionMajor = 4 // Incrementa SOLO per introduzione di nuove funzionalità (v4.0.0 Studio Deck Analogico + Anteprima Live & Cache Analisi AI)
     val versionMinor = 3 // Incrementa per upgrade sostanziosi e più importanti (v4.3.0 Restyling 1:1 Hardware Analogico Studio Deck su Slide Guida)
-    val versionPatch = 0 // Incrementa per bug fix e upgrade minori
+    val versionPatch = 1 // Incrementa per bug fix e upgrade minori (v4.3.1 Studio & Schemino Clip Ideali nella Guida Riprese AI + refactoring)
 
     defaultConfig {
         applicationId = "com.example.crossreel"
         minSdk = 35
         targetSdk = 37
-        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 30600 per v3.6.0
-        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v3.6.0"
+        versionCode = versionMajor * 10000 + versionMinor * 100 + versionPatch // 40301 per v4.3.1
+        versionName = "v$versionMajor.$versionMinor.$versionPatch" // "v4.3.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -67,14 +67,13 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     
     // Media3 Transformer + ExoPlayer per il montaggio e anteprima live
-    val media3_version = "1.4.1"
-    implementation("androidx.media3:media3-transformer:$media3_version")
-    implementation("androidx.media3:media3-effect:$media3_version")
-    implementation("androidx.media3:media3-common:$media3_version")
-    implementation("androidx.media3:media3-exoplayer:$media3_version")
-    
+    implementation(libs.androidx.media3.transformer)
+    implementation(libs.androidx.media3.effect)
+    implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.media3.exoplayer)
+
     // ML Kit Pose Detection (modello rapido single image)
-    implementation("com.google.mlkit:pose-detection:17.0.0")
+    implementation(libs.mlkit.pose.detection)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

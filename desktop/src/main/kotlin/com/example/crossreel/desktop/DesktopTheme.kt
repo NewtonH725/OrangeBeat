@@ -12,31 +12,32 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.crossreel.StudioPalette
 
-val AppBackground = Color(0xFF0F0E0D)
-val SurfaceBase = Color(0xFF141312)
-val SurfaceDim = Color(0xFF141312)
-val SurfaceContainerLowest = Color(0xFF181716)
-val SurfaceContainerLow = Color(0xFF1C1B19)
-val SurfaceContainer = Color(0xFF22201E)
-val SurfaceContainerHigh = Color(0xFF2C2926)
-val SurfaceContainerHighest = Color(0xFF373430)
+val AppBackground = Color(StudioPalette.APP_BACKGROUND)
+val SurfaceBase = Color(StudioPalette.SURFACE_BASE)
+val SurfaceDim = Color(StudioPalette.SURFACE_DIM)
+val SurfaceContainerLowest = Color(StudioPalette.SURFACE_CONTAINER_LOWEST)
+val SurfaceContainerLow = Color(StudioPalette.SURFACE_CONTAINER_LOW)
+val SurfaceContainer = Color(StudioPalette.SURFACE_CONTAINER)
+val SurfaceContainerHigh = Color(StudioPalette.SURFACE_CONTAINER_HIGH)
+val SurfaceContainerHighest = Color(StudioPalette.SURFACE_CONTAINER_HIGHEST)
 
-val FlameOrange = Color(0xFFFC6000)
-val PrimaryContainerColor = Color(0xFF3D1600)
-val OnPrimaryContainerColor = Color(0xFFFFDBCC)
+val FlameOrange = Color(StudioPalette.FLAME_ORANGE)
+val PrimaryContainerColor = Color(StudioPalette.PRIMARY_CONTAINER)
+val OnPrimaryContainerColor = Color(StudioPalette.ON_PRIMARY_CONTAINER)
 
-val WarmAmber = Color(0xFFFFB74D)
-val SecondaryContainerColor = Color(0xFF422B00)
-val OnSecondaryContainerColor = Color(0xFFFFDF9E)
+val WarmAmber = Color(StudioPalette.WARM_AMBER)
+val SecondaryContainerColor = Color(StudioPalette.SECONDARY_CONTAINER)
+val OnSecondaryContainerColor = Color(StudioPalette.ON_SECONDARY_CONTAINER)
 
-val TertiaryCoral = Color(0xFFFF8A65)
-val OutlineColor = Color(0xFF8A827A)
-val OutlineVariantColor = Color(0xFF3A3633)
+val TertiaryCoral = Color(StudioPalette.TERTIARY_CORAL)
+val OutlineColor = Color(StudioPalette.OUTLINE)
+val OutlineVariantColor = Color(StudioPalette.OUTLINE_VARIANT)
 
-val TextPrimary = Color(0xFFEBE0D9)
-val TextSecondary = Color(0xFFC7BFB7)
-val TextMuted = Color(0xFF8A827A)
+val TextPrimary = Color(StudioPalette.TEXT_PRIMARY)
+val TextSecondary = Color(StudioPalette.TEXT_SECONDARY)
+val TextMuted = Color(StudioPalette.TEXT_MUTED)
 
 private val ExpressiveDarkColorScheme = darkColorScheme(
     primary = FlameOrange,

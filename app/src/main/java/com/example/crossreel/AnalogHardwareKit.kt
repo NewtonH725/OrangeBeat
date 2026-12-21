@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
@@ -33,7 +34,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.crossreel.ui.theme.*
@@ -73,23 +73,49 @@ private object BrushedMetalTexture {
     }
 }
 
-fun amberLedGlowTextStyle(fontSize: TextUnit, fontWeight: FontWeight = FontWeight.Black): TextStyle {
-    return TabularNumberStyle.copy(
-        fontSize = fontSize,
-        fontWeight = fontWeight,
-        color = WarmAmber,
-        shadow = Shadow(
-            color = Color(0xFFFF7A00).copy(alpha = 0.78f),
-            offset = Offset.Zero,
-            blurRadius = 14f
-        )
-    )
+private val KNOB_RADIAL_COS: FloatArray = FloatArray(21) { i ->
+    val deg = -225f + (i / 20f) * 270f
+    cos(Math.toRadians(deg.toDouble())).toFloat()
+}
+private val KNOB_RADIAL_SIN: FloatArray = FloatArray(21) { i ->
+    val deg = -225f + (i / 20f) * 270f
+    sin(Math.toRadians(deg.toDouble())).toFloat()
+}
+private val KNOB_KNURL_COS: FloatArray = FloatArray(36) { k ->
+    cos(Math.toRadians((k * 10.0))).toFloat()
+}
+private val KNOB_KNURL_SIN: FloatArray = FloatArray(36) { k ->
+    sin(Math.toRadians((k * 10.0))).toFloat()
 }
 
+private class ScrewDrawCache(
+    val center: Offset,
+    val radiusPx: Float,
+    val slotAngleDeg: Float,
+    val headBrush: Brush
+)
+
+private val SCREW_RECESS_STROKE = Stroke(width = 1.2f)
+
+private fun buildScrewCache(center: Offset, radiusPx: Float, slotAngleDeg: Float): ScrewDrawCache =
+    ScrewDrawCache(
+        center = center,
+        radiusPx = radiusPx,
+        slotAngleDeg = slotAngleDeg,
+        headBrush = Brush.radialGradient(
+            colors = listOf(Color(0xFF423E3A), Color(0xFF1A1816), Color(0xFF0A0909)),
+            center = Offset(center.x - radiusPx * 0.28f, center.y - radiusPx * 0.28f),
+            radius = radiusPx * 1.35f
+        )
+    )
+
 /**
- * Disegna una vite nera anodizzata 3D svasata con sede incassata, testa bombata e fessura inclinata.
+ * Disegna una vite nera anodizzata 3D svasata usando risorse pre-allocate in `drawWithCache` (zero allocazioni in DrawScope).
  */
-fun DrawScope.draw3DScrew(center: Offset, radiusPx: Float, slotAngleDeg: Float = 35f) {
+private fun DrawScope.draw3DScrewCached(cache: ScrewDrawCache) {
+    val center = cache.center
+    val radiusPx = cache.radiusPx
+
     // 1. Sede incassata scura + labbro inferiore chiaro
     drawCircle(
         color = Color(0xFF070606),
@@ -103,19 +129,14 @@ fun DrawScope.draw3DScrew(center: Offset, radiusPx: Float, slotAngleDeg: Float =
         useCenter = false,
         topLeft = Offset(center.x - radiusPx * 1.16f, center.y - radiusPx * 1.16f),
         size = Size(radiusPx * 2.32f, radiusPx * 2.32f),
-        style = Stroke(width = 1.2f)
+        style = SCREW_RECESS_STROKE
     )
 
     // 2. Testa bombata metallica scura con riflesso radiale disassato
-    val headBrush = Brush.radialGradient(
-        colors = listOf(Color(0xFF423E3A), Color(0xFF1A1816), Color(0xFF0A0909)),
-        center = Offset(center.x - radiusPx * 0.28f, center.y - radiusPx * 0.28f),
-        radius = radiusPx * 1.35f
-    )
-    drawCircle(brush = headBrush, radius = radiusPx, center = center)
+    drawCircle(brush = cache.headBrush, radius = radiusPx, center = center)
 
     // 3. Fessura a taglio inclinata con ombra + bordo lucido
-    rotate(degrees = slotAngleDeg, pivot = center) {
+    rotate(degrees = cache.slotAngleDeg, pivot = center) {
         val halfLen = radiusPx * 0.68f
         drawLine(
             color = Color(0xFF040404),
@@ -132,6 +153,25 @@ fun DrawScope.draw3DScrew(center: Offset, radiusPx: Float, slotAngleDeg: Float =
             cap = StrokeCap.Round
         )
     }
+}
+
+/**
+ * Vite singola standalone con caching DrawScope (zero allocazioni).
+ */
+@Composable
+fun HardwareScrewIcon(
+    slotAngleDeg: Float = 35f,
+    modifier: Modifier = Modifier
+) {
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val rPx = minOf(size.width, size.height) * 0.43f
+            val screw = buildScrewCache(Offset(size.width / 2f, size.height / 2f), rPx, slotAngleDeg)
+            onDrawBehind {
+                draw3DScrewCached(screw)
+            }
+        }
+    )
 }
 
 /**
@@ -175,6 +215,14 @@ fun AnalogRackPanel(
                 val outerStroke = Stroke(width = 1.6.dp.toPx())
                 val screwInset = 13.dp.toPx()
                 val screwRadius = 4.6.dp.toPx()
+                val screws = if (showScrews) {
+                    arrayOf(
+                        buildScrewCache(Offset(screwInset, screwInset), screwRadius, 35f),
+                        buildScrewCache(Offset(size.width - screwInset, screwInset), screwRadius, -28f),
+                        buildScrewCache(Offset(screwInset, size.height - screwInset), screwRadius, -42f),
+                        buildScrewCache(Offset(size.width - screwInset, size.height - screwInset), screwRadius, 22f)
+                    )
+                } else null
 
                 onDrawBehind {
                     // Base + venature alluminio spazzolato
@@ -197,12 +245,11 @@ fun AnalogRackPanel(
                         style = outerStroke
                     )
 
-                    // 4 viti 3D anodizzate agli angoli
-                    if (showScrews) {
-                        draw3DScrew(Offset(screwInset, screwInset), screwRadius, 35f)
-                        draw3DScrew(Offset(size.width - screwInset, screwInset), screwRadius, -28f)
-                        draw3DScrew(Offset(screwInset, size.height - screwInset), screwRadius, -42f)
-                        draw3DScrew(Offset(size.width - screwInset, size.height - screwInset), screwRadius, 22f)
+                    // 4 viti 3D anodizzate agli angoli (zero allocazioni)
+                    if (screws != null) {
+                        for (i in screws.indices) {
+                            draw3DScrewCached(screws[i])
+                        }
                     }
                 }
             }
@@ -363,14 +410,19 @@ fun HardwareGlowLed(
     size: Dp = 18.dp,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.size(size)) {
-        val c = Offset(this.size.width / 2f, this.size.height / 2f)
-        val housingR = minOf(this.size.width, this.size.height) * 0.28f
-        val bloomR = minOf(this.size.width, this.size.height) * 0.5f
+    val isOnState = rememberUpdatedState(isOn)
+    val housingColor = remember { Color(0xFF070606) }
+    val offBodyColor = remember { Color(0xFF2B2724) }
+    val offSpecularColor = remember { Color.White.copy(alpha = 0.22f) }
 
-        if (isOn) {
-            drawCircle(
-                brush = Brush.radialGradient(
+    Spacer(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
+                val c = Offset(this.size.width / 2f, this.size.height / 2f)
+                val housingR = minOf(this.size.width, this.size.height) * 0.28f
+                val bloomR = minOf(this.size.width, this.size.height) * 0.5f
+                val bloomBrush = Brush.radialGradient(
                     colors = listOf(
                         FlameOrange.copy(alpha = 0.65f),
                         FlameOrange.copy(alpha = 0.22f),
@@ -378,34 +430,32 @@ fun HardwareGlowLed(
                     ),
                     center = c,
                     radius = bloomR
-                ),
-                radius = bloomR,
-                center = c
-            )
-        }
-
-        // Ghiera nera d'incasso
-        drawCircle(color = Color(0xFF070606), radius = housingR * 1.2f, center = c)
-
-        if (isOn) {
-            drawCircle(
-                brush = Brush.radialGradient(
+                )
+                val litBrush = Brush.radialGradient(
                     colors = listOf(Color(0xFFFFE0B2), FlameOrange, Color(0xFFB33E00)),
                     center = Offset(c.x - housingR * 0.22f, c.y - housingR * 0.22f),
                     radius = housingR * 1.2f
-                ),
-                radius = housingR,
-                center = c
-            )
-        } else {
-            drawCircle(color = Color(0xFF2B2724), radius = housingR, center = c)
-            drawCircle(
-                color = Color.White.copy(alpha = 0.22f),
-                radius = housingR * 0.26f,
-                center = Offset(c.x - housingR * 0.3f, c.y - housingR * 0.3f)
-            )
-        }
-    }
+                )
+                val specularCenter = Offset(c.x - housingR * 0.3f, c.y - housingR * 0.3f)
+
+                onDrawBehind {
+                    val lit = isOnState.value
+                    if (lit) {
+                        drawCircle(brush = bloomBrush, radius = bloomR, center = c)
+                    }
+
+                    // Ghiera nera d'incasso
+                    drawCircle(color = housingColor, radius = housingR * 1.2f, center = c)
+
+                    if (lit) {
+                        drawCircle(brush = litBrush, radius = housingR, center = c)
+                    } else {
+                        drawCircle(color = offBodyColor, radius = housingR, center = c)
+                        drawCircle(color = offSpecularColor, radius = housingR * 0.26f, center = specularCenter)
+                    }
+                }
+            }
+    )
 }
 
 /**
@@ -473,6 +523,7 @@ fun TactileHardwareButton(
                 val capRadius = CornerRadius((rPx - padPx).coerceAtLeast(2f))
                 val capW = (size.width - padPx * 2f).coerceAtLeast(2f)
                 val capH = (size.height - padPx * 2f - skirtPx).coerceAtLeast(2f)
+                val specularStrokeW = 1.2.dp.toPx()
 
                 onDrawBehind {
                     // Fessura d'incasso
@@ -499,7 +550,7 @@ fun TactileHardwareButton(
                         color = topSpecular,
                         start = Offset(padPx + rPx * 0.45f, padPx + yOffset + 1f),
                         end = Offset(size.width - padPx - rPx * 0.45f, padPx + yOffset + 1f),
-                        strokeWidth = 1.2.dp.toPx(),
+                        strokeWidth = specularStrokeW,
                         cap = StrokeCap.Round
                     )
                 }
@@ -542,14 +593,20 @@ fun AnisotropicRotaryKnob(
 ) {
     val haptic = LocalHapticFeedback.current
     var lastIntPct by remember { mutableIntStateOf((value * 100f).roundToInt()) }
-    val currentValue by rememberUpdatedState(value)
+    val currentValueState = rememberUpdatedState(value)
+    val currentValue by currentValueState
+    val currentEnabledState = rememberUpdatedState(enabled)
     val currentOnGestureStart by rememberUpdatedState(onGestureStart)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
 
     val activeArcColor = remember { FlameOrange }
+    val activeBloomColor = remember { FlameOrange.copy(alpha = 0.35f) }
+    val indBloomColor = remember { FlameOrange.copy(alpha = 0.45f) }
+    val indActiveColor = remember { Color(0xFFFF8F3F) }
     val inactiveTickColor = remember { Color(0xFF4B4641) }
     val knurlRingColor = remember { Color(0xFF141312) }
     val knurlTickColor = remember { Color(0xFF2D2A27) }
+    val faceRimColor = remember { Color.White.copy(alpha = 0.14f) }
 
     Box(
         modifier = Modifier
@@ -630,106 +687,121 @@ fun AnisotropicRotaryKnob(
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val c = Offset(this.size.width / 2f, this.size.height / 2f)
-            val outerR = minOf(this.size.width, this.size.height) / 2f - 4f
-
-            // 1. Corona di 21 tacche radiali (con bloom arancione sulle attive)
-            val totalTicks = 20
-            for (i in 0..totalTicks) {
-                val tFrac = i.toFloat() / totalTicks.toFloat()
-                val deg = -225f + tFrac * 270f
-                val rad = Math.toRadians(deg.toDouble())
-                val p1 = Offset(c.x + (outerR - 7.5f) * cos(rad).toFloat(), c.y + (outerR - 7.5f) * sin(rad).toFloat())
-                val p2 = Offset(c.x + outerR * cos(rad).toFloat(), c.y + outerR * sin(rad).toFloat())
-                val isLit = enabled && tFrac <= value + 0.01f
-                if (isLit) {
-                    drawLine(
-                        color = activeArcColor.copy(alpha = 0.35f),
-                        start = p1,
-                        end = p2,
-                        strokeWidth = 6f,
-                        cap = StrokeCap.Round
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val c = Offset(this.size.width / 2f, this.size.height / 2f)
+                    val outerR = minOf(this.size.width, this.size.height) / 2f - 4f
+                    val bodyR = outerR - 13f
+                    val faceR = bodyR - 4.5f
+                    val shadowCenter = Offset(c.x, c.y + 5f)
+                    val shadowRadius = bodyR * 1.24f
+                    val shadowBrush = Brush.radialGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent),
+                        center = shadowCenter,
+                        radius = shadowRadius
                     )
-                }
-                drawLine(
-                    color = if (isLit) activeArcColor else inactiveTickColor,
-                    start = p1,
-                    end = p2,
-                    strokeWidth = 2.8f,
-                    cap = StrokeCap.Round
-                )
-            }
-
-            // 2. Ombra portata morbida sotto il cilindro della manopola
-            val bodyR = outerR - 13f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent),
-                    center = Offset(c.x, c.y + 5f),
-                    radius = bodyR * 1.24f
-                ),
-                radius = bodyR * 1.24f,
-                center = Offset(c.x, c.y + 5f)
-            )
-
-            // 3. Anello esterno zigrinato in alluminio anodizzato nero (ruota con la manopola)
-            drawCircle(color = knurlRingColor, radius = bodyR, center = c)
-            rotate(degrees = (value.coerceIn(0f, 1f) * 270f) - 135f, pivot = c) {
-                val knurls = 36
-                for (k in 0 until knurls) {
-                    val rad = Math.toRadians((k * (360f / knurls)).toDouble())
-                    drawLine(
-                        color = knurlTickColor,
-                        start = Offset(c.x + (bodyR - 4f) * cos(rad).toFloat(), c.y + (bodyR - 4f) * sin(rad).toFloat()),
-                        end = Offset(c.x + bodyR * cos(rad).toFloat(), c.y + bodyR * sin(rad).toFloat()),
-                        strokeWidth = 1.6f
+                    val anisotropicBrush = Brush.sweepGradient(
+                        0.00f to Color(0xFF1D1B1A),
+                        0.15f to Color(0xFF4F4B47),
+                        0.30f to Color(0xFF191716),
+                        0.50f to Color(0xFF282523),
+                        0.65f to Color(0xFF4C4844),
+                        0.82f to Color(0xFF181615),
+                        1.00f to Color(0xFF1D1B1A),
+                        center = c
                     )
+                    val faceRimStroke = Stroke(width = 1.2f)
+                    val tickInnerR = outerR - 7.5f
+                    val knurlInnerR = bodyR - 4f
+                    val tickStarts = Array(21) { i ->
+                        Offset(c.x + tickInnerR * KNOB_RADIAL_COS[i], c.y + tickInnerR * KNOB_RADIAL_SIN[i])
+                    }
+                    val tickEnds = Array(21) { i ->
+                        Offset(c.x + outerR * KNOB_RADIAL_COS[i], c.y + outerR * KNOB_RADIAL_SIN[i])
+                    }
+                    val knurlStarts = Array(36) { k ->
+                        Offset(c.x + knurlInnerR * KNOB_KNURL_COS[k], c.y + knurlInnerR * KNOB_KNURL_SIN[k])
+                    }
+                    val knurlEnds = Array(36) { k ->
+                        Offset(c.x + bodyR * KNOB_KNURL_COS[k], c.y + bodyR * KNOB_KNURL_SIN[k])
+                    }
+
+                    onDrawBehind {
+                        val curVal = currentValueState.value.coerceIn(0f, 1f)
+                        val isEnabled = currentEnabledState.value
+
+                        // 1. Corona di 21 tacche radiali (con bloom arancione sulle attive)
+                        for (i in 0..20) {
+                            val tFrac = i.toFloat() / 20f
+                            val isLit = isEnabled && tFrac <= curVal + 0.01f
+                            val p1 = tickStarts[i]
+                            val p2 = tickEnds[i]
+                            if (isLit) {
+                                drawLine(
+                                    color = activeBloomColor,
+                                    start = p1,
+                                    end = p2,
+                                    strokeWidth = 6f,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            drawLine(
+                                color = if (isLit) activeArcColor else inactiveTickColor,
+                                start = p1,
+                                end = p2,
+                                strokeWidth = 2.8f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+
+                        // 2. Ombra portata morbida sotto il cilindro della manopola
+                        drawCircle(brush = shadowBrush, radius = shadowRadius, center = shadowCenter)
+
+                        // 3. Anello esterno zigrinato in alluminio anodizzato nero (ruota con la manopola)
+                        drawCircle(color = knurlRingColor, radius = bodyR, center = c)
+                        rotate(degrees = (curVal * 270f) - 135f, pivot = c) {
+                            for (k in 0 until 36) {
+                                drawLine(
+                                    color = knurlTickColor,
+                                    start = knurlStarts[k],
+                                    end = knurlEnds[k],
+                                    strokeWidth = 1.6f
+                                )
+                            }
+                        }
+
+                        // 4. Faccia superiore tornita con SweepGradient anisotropico a 4 quadranti
+                        drawCircle(brush = anisotropicBrush, radius = faceR, center = c)
+                        drawCircle(color = faceRimColor, radius = faceR, center = c, style = faceRimStroke)
+
+                        // 5. Tacca indicatrice arancione luminosa con bloom
+                        val valDeg = -225f + curVal * 270f
+                        val valRad = Math.toRadians(valDeg.toDouble())
+                        val cosV = cos(valRad).toFloat()
+                        val sinV = sin(valRad).toFloat()
+                        val indStart = Offset(c.x + (faceR * 0.34f) * cosV, c.y + (faceR * 0.34f) * sinV)
+                        val indEnd = Offset(c.x + (faceR - 3.5f) * cosV, c.y + (faceR - 3.5f) * sinV)
+                        if (isEnabled) {
+                            drawLine(
+                                color = indBloomColor,
+                                start = indStart,
+                                end = indEnd,
+                                strokeWidth = 8f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        drawLine(
+                            color = if (isEnabled) indActiveColor else TextMuted,
+                            start = indStart,
+                            end = indEnd,
+                            strokeWidth = 3.8f,
+                            cap = StrokeCap.Round
+                        )
+                    }
                 }
-            }
-
-            // 4. Faccia superiore tornita con SweepGradient anisotropico a 4 quadranti
-            val faceR = bodyR - 4.5f
-            val anisotropicBrush = Brush.sweepGradient(
-                0.00f to Color(0xFF1D1B1A),
-                0.15f to Color(0xFF4F4B47),
-                0.30f to Color(0xFF191716),
-                0.50f to Color(0xFF282523),
-                0.65f to Color(0xFF4C4844),
-                0.82f to Color(0xFF181615),
-                1.00f to Color(0xFF1D1B1A),
-                center = c
-            )
-            drawCircle(brush = anisotropicBrush, radius = faceR, center = c)
-            drawCircle(
-                color = Color.White.copy(alpha = 0.14f),
-                radius = faceR,
-                center = c,
-                style = Stroke(width = 1.2f)
-            )
-
-            // 5. Tacca indicatrice arancione luminosa con bloom
-            val valDeg = -225f + value.coerceIn(0f, 1f) * 270f
-            val valRad = Math.toRadians(valDeg.toDouble())
-            val indStart = Offset(c.x + (faceR * 0.34f) * cos(valRad).toFloat(), c.y + (faceR * 0.34f) * sin(valRad).toFloat())
-            val indEnd = Offset(c.x + (faceR - 3.5f) * cos(valRad).toFloat(), c.y + (faceR - 3.5f) * sin(valRad).toFloat())
-            if (enabled) {
-                drawLine(
-                    color = activeArcColor.copy(alpha = 0.45f),
-                    start = indStart,
-                    end = indEnd,
-                    strokeWidth = 8f,
-                    cap = StrokeCap.Round
-                )
-            }
-            drawLine(
-                color = if (enabled) Color(0xFFFF8F3F) else TextMuted,
-                start = indStart,
-                end = indEnd,
-                strokeWidth = 3.8f,
-                cap = StrokeCap.Round
-            )
-        }
+        )
     }
 }
 
@@ -1379,70 +1451,77 @@ private fun TransportWellKey(
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(18.dp)) {
-            val w = size.width
-            val h = size.height
-            when (iconKind) {
-                TransportIconKind.PREV -> {
-                    val barW = w * 0.16f
-                    drawRect(iconColor, topLeft = Offset(w * 0.14f, h * 0.20f), size = Size(barW, h * 0.60f))
-                    undoPath.reset()
-                    undoPath.moveTo(w * 0.84f, h * 0.18f)
-                    undoPath.lineTo(w * 0.34f, h * 0.50f)
-                    undoPath.lineTo(w * 0.84f, h * 0.82f)
-                    undoPath.close()
-                    drawPath(undoPath, iconColor)
+        Spacer(
+            modifier = Modifier
+                .size(18.dp)
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val undoStrokeW = w * 0.13f
+                    val undoStroke = Stroke(width = undoStrokeW, cap = StrokeCap.Round)
+                    onDrawBehind {
+                        when (iconKind) {
+                            TransportIconKind.PREV -> {
+                                val barW = w * 0.16f
+                                drawRect(iconColor, topLeft = Offset(w * 0.14f, h * 0.20f), size = Size(barW, h * 0.60f))
+                                undoPath.reset()
+                                undoPath.moveTo(w * 0.84f, h * 0.18f)
+                                undoPath.lineTo(w * 0.34f, h * 0.50f)
+                                undoPath.lineTo(w * 0.84f, h * 0.82f)
+                                undoPath.close()
+                                drawPath(undoPath, iconColor)
+                            }
+                            TransportIconKind.PLAY -> {
+                                undoPath.reset()
+                                undoPath.moveTo(w * 0.24f, h * 0.16f)
+                                undoPath.lineTo(w * 0.84f, h * 0.50f)
+                                undoPath.lineTo(w * 0.24f, h * 0.84f)
+                                undoPath.close()
+                                drawPath(undoPath, iconColor)
+                            }
+                            TransportIconKind.PAUSE -> {
+                                val barW = w * 0.24f
+                                drawRect(iconColor, topLeft = Offset(w * 0.20f, h * 0.18f), size = Size(barW, h * 0.64f))
+                                drawRect(iconColor, topLeft = Offset(w * 0.56f, h * 0.18f), size = Size(barW, h * 0.64f))
+                            }
+                            TransportIconKind.NEXT -> {
+                                undoPath.reset()
+                                undoPath.moveTo(w * 0.16f, h * 0.18f)
+                                undoPath.lineTo(w * 0.66f, h * 0.50f)
+                                undoPath.lineTo(w * 0.16f, h * 0.82f)
+                                undoPath.close()
+                                drawPath(undoPath, iconColor)
+                                val barW = w * 0.16f
+                                drawRect(iconColor, topLeft = Offset(w * 0.70f, h * 0.20f), size = Size(barW, h * 0.60f))
+                            }
+                            TransportIconKind.UNDO -> {
+                                drawArc(
+                                    color = iconColor,
+                                    startAngle = -90f,
+                                    sweepAngle = 215f,
+                                    useCenter = false,
+                                    topLeft = Offset(w * 0.24f, h * 0.30f),
+                                    size = Size(w * 0.56f, h * 0.54f),
+                                    style = undoStroke
+                                )
+                                drawLine(
+                                    color = iconColor,
+                                    start = Offset(w * 0.54f, h * 0.30f),
+                                    end = Offset(w * 0.26f, h * 0.30f),
+                                    strokeWidth = undoStrokeW,
+                                    cap = StrokeCap.Round
+                                )
+                                undoPath.reset()
+                                undoPath.moveTo(w * 0.14f, h * 0.30f)
+                                undoPath.lineTo(w * 0.38f, h * 0.12f)
+                                undoPath.lineTo(w * 0.38f, h * 0.48f)
+                                undoPath.close()
+                                drawPath(undoPath, iconColor)
+                            }
+                        }
+                    }
                 }
-                TransportIconKind.PLAY -> {
-                    undoPath.reset()
-                    undoPath.moveTo(w * 0.24f, h * 0.16f)
-                    undoPath.lineTo(w * 0.84f, h * 0.50f)
-                    undoPath.lineTo(w * 0.24f, h * 0.84f)
-                    undoPath.close()
-                    drawPath(undoPath, iconColor)
-                }
-                TransportIconKind.PAUSE -> {
-                    val barW = w * 0.24f
-                    drawRect(iconColor, topLeft = Offset(w * 0.20f, h * 0.18f), size = Size(barW, h * 0.64f))
-                    drawRect(iconColor, topLeft = Offset(w * 0.56f, h * 0.18f), size = Size(barW, h * 0.64f))
-                }
-                TransportIconKind.NEXT -> {
-                    undoPath.reset()
-                    undoPath.moveTo(w * 0.16f, h * 0.18f)
-                    undoPath.lineTo(w * 0.66f, h * 0.50f)
-                    undoPath.lineTo(w * 0.16f, h * 0.82f)
-                    undoPath.close()
-                    drawPath(undoPath, iconColor)
-                    val barW = w * 0.16f
-                    drawRect(iconColor, topLeft = Offset(w * 0.70f, h * 0.20f), size = Size(barW, h * 0.60f))
-                }
-                TransportIconKind.UNDO -> {
-                    val strokeW = w * 0.13f
-                    drawArc(
-                        color = iconColor,
-                        startAngle = -90f,
-                        sweepAngle = 215f,
-                        useCenter = false,
-                        topLeft = Offset(w * 0.24f, h * 0.30f),
-                        size = Size(w * 0.56f, h * 0.54f),
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                    )
-                    drawLine(
-                        color = iconColor,
-                        start = Offset(w * 0.54f, h * 0.30f),
-                        end = Offset(w * 0.26f, h * 0.30f),
-                        strokeWidth = strokeW,
-                        cap = StrokeCap.Round
-                    )
-                    undoPath.reset()
-                    undoPath.moveTo(w * 0.14f, h * 0.30f)
-                    undoPath.lineTo(w * 0.38f, h * 0.12f)
-                    undoPath.lineTo(w * 0.38f, h * 0.48f)
-                    undoPath.close()
-                    drawPath(undoPath, iconColor)
-                }
-            }
-        }
+        )
     }
 }
 

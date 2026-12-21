@@ -2,7 +2,6 @@ package com.example.crossreel
 
 import android.graphics.Paint
 import android.graphics.Typeface
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -41,7 +40,6 @@ import com.example.crossreel.ui.theme.OutlineVariantColor
 import com.example.crossreel.ui.theme.SurfaceContainerHigh
 import com.example.crossreel.ui.theme.SurfaceContainerHighest
 import com.example.crossreel.ui.theme.TabularNumberStyle
-import com.example.crossreel.ui.theme.TextPrimary
 import com.example.crossreel.ui.theme.TextSecondary
 import kotlin.math.atan2
 import kotlin.math.cos

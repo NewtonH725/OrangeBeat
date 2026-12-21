@@ -73,9 +73,24 @@ object OnsetAudioAnalyzerCore {
         private var pendingLowByte = 0
         private var hasPendingLowByte = false
 
-        private val broadbandList = ArrayList<Float>(2600)
-        private val kickList = ArrayList<Float>(2600)
-        private val transList = ArrayList<Float>(2600)
+        private class PrimitiveFloatList(initialCapacity: Int = 2600) {
+            private var data = FloatArray(initialCapacity)
+            var size: Int = 0
+                private set
+
+            fun add(value: Float) {
+                if (size == data.size) {
+                    data = data.copyOf(data.size * 2)
+                }
+                data[size++] = value
+            }
+
+            fun toFloatArray(): FloatArray = data.copyOf(size)
+        }
+
+        private val broadbandList = PrimitiveFloatList(2600)
+        private val kickList = PrimitiveFloatList(2600)
+        private val transList = PrimitiveFloatList(2600)
 
         val frameCount: Int get() = broadbandList.size
 
@@ -144,6 +159,12 @@ object OnsetAudioAnalyzerCore {
                 sampleCountInFrame = 0
             }
         }
+    }
+
+    fun buildFallbackSlicePlan(nominalBpm: Int, targetDurationMs: Long): AudioSlicePlan {
+        val safeNominalBpm = foldToHighOctave(nominalBpm).coerceIn(126, 170)
+        val safeTargetMs = targetDurationMs.coerceAtLeast(1000L)
+        return fallbackPlan(safeNominalBpm, safeTargetMs)
     }
 
     fun buildOptimalSlicePlan(
@@ -255,39 +276,36 @@ object OnsetAudioAnalyzerCore {
         val numFrames = broadband.size
         if (numFrames <= targetFrames + 20) return 0
 
+        // Prefix sums per calcolare medie finestra, attacco 1.5s e blocchi da 1s in O(1) per finestra
+        val prefixRms = DoubleArray(numFrames + 1)
+        val prefixOnset = DoubleArray(numFrames + 1)
+        for (i in 0 until numFrames) {
+            prefixRms[i + 1] = prefixRms[i] + broadband[i]
+            prefixOnset[i + 1] = prefixOnset[i] + onset[i]
+        }
+
         val maxStart = numFrames - targetFrames
         val step = 10 // 250ms
-        val candidates = ArrayList<Pair<Int, Double>>()
+        val earlyCount = min(60, targetFrames)
+        val candidates = ArrayList<Pair<Int, Double>>(maxStart / step + 1)
         var maxScore = Double.NEGATIVE_INFINITY
 
         var sf = 0
         while (sf <= maxStart) {
             val ef = sf + targetFrames
-            var sumRms = 0.0
-            var sumOnset = 0.0
-            for (f in sf until ef) {
-                sumRms += broadband[f]
-                sumOnset += onset[f]
-            }
-            val meanRms = sumRms / targetFrames
-            val meanOnset = sumOnset / targetFrames
+            val meanRms = (prefixRms[ef] - prefixRms[sf]) / targetFrames
+            val meanOnset = (prefixOnset[ef] - prefixOnset[sf]) / targetFrames
 
             // Controllo attacco nei primi 1.5s (60 frame)
-            val earlyCount = min(60, targetFrames)
-            var earlyRms = 0.0
-            for (f in sf until sf + earlyCount) {
-                earlyRms += broadband[f]
-            }
-            earlyRms /= earlyCount
+            val earlyRms = (prefixRms[sf + earlyCount] - prefixRms[sf]) / earlyCount
             val introPenalty = if (earlyRms < meanRms * 0.82) 0.35 else 1.0
 
             // Controllo buchi interni su blocchi da 1s (40 frame)
             var lowSecs = 0
             var secStart = sf
+            val lowThreshold = meanRms * 0.58 * 40.0
             while (secStart + 40 <= ef) {
-                var secSum = 0.0
-                for (f in secStart until secStart + 40) secSum += broadband[f]
-                if ((secSum / 40.0) < meanRms * 0.58) lowSecs++
+                if ((prefixRms[secStart + 40] - prefixRms[secStart]) < lowThreshold) lowSecs++
                 secStart += 40
             }
             val dipPenalty = 1.0 / (1.0 + lowSecs * 0.85)

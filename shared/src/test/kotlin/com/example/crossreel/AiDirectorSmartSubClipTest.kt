@@ -54,7 +54,6 @@ class AiDirectorSmartSubClipTest {
                 beatTimestamps = beats,
                 targetDurationSec = durationSec,
                 audioEnergyBuckets = energy,
-                effectiveBpm = 140,
                 directorStyle = DirectorStyle.BALANCED
             )
 
@@ -110,7 +109,6 @@ class AiDirectorSmartSubClipTest {
                 beatTimestamps = beats,
                 targetDurationSec = 45,
                 audioEnergyBuckets = energy,
-                effectiveBpm = 140,
                 directorStyle = style
             )
             return plan.filter { cut ->
@@ -155,7 +153,6 @@ class AiDirectorSmartSubClipTest {
             beatTimestamps = beats,
             targetDurationSec = 30,
             audioEnergyBuckets = energy,
-            effectiveBpm = 140,
             directorStyle = DirectorStyle.BALANCED
         )
 
@@ -242,7 +239,6 @@ class AiDirectorSmartSubClipTest {
                 beatTimestamps = beats,
                 targetDurationSec = durationSec,
                 audioEnergyBuckets = energy,
-                effectiveBpm = 136,
                 directorStyle = DirectorStyle.REFERENCE
             )
 
@@ -317,7 +313,6 @@ class AiDirectorSmartSubClipTest {
             beatTimestamps = beats,
             targetDurationSec = 30,
             audioEnergyBuckets = energy,
-            effectiveBpm = 140,
             directorStyle = DirectorStyle.REFERENCE
         )
         val calmPlan = AiDirectorCore(calmProfile).generateEditPlan(
@@ -325,7 +320,6 @@ class AiDirectorSmartSubClipTest {
             beatTimestamps = beats,
             targetDurationSec = 30,
             audioEnergyBuckets = energy,
-            effectiveBpm = 140,
             directorStyle = DirectorStyle.REFERENCE
         )
 
@@ -390,7 +384,6 @@ class AiDirectorSmartSubClipTest {
             beatTimestamps = beats,
             targetDurationSec = targetSec,
             audioEnergyBuckets = energy,
-            effectiveBpm = 145,
             directorStyle = DirectorStyle.REFERENCE
         )
 
@@ -455,7 +448,6 @@ class AiDirectorSmartSubClipTest {
                 beatTimestamps = scarceBeats,
                 targetDurationSec = 15,
                 audioEnergyBuckets = scarceEnergy,
-                effectiveBpm = 156,
                 directorStyle = DirectorStyle.REFERENCE
             )
             val scarceTimelineMs = scarcePlan.sumOf { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() }
@@ -483,7 +475,6 @@ class AiDirectorSmartSubClipTest {
                 beatTimestamps = reusedBeats,
                 targetDurationSec = 30,
                 audioEnergyBuckets = reusedEnergy,
-                effectiveBpm = 150,
                 directorStyle = DirectorStyle.REFERENCE
             )
             val reusedTimelineMs = reusedPlan.sumOf { ((it.endTimeMs - it.startTimeMs) / it.speed).toLong() }

@@ -1,7 +1,6 @@
 package com.example.crossreel.desktop
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -19,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -270,6 +270,16 @@ private fun StudioAnalogVuDisplay(
         Box(screwMod.align(Alignment.BottomEnd))
 
         // Finestra vetro retroilluminata ambra/arancione
+        val animatedNeedleAngleState = rememberUpdatedState(animatedNeedleAngle)
+        val scaleMainColor = remember { Color(0xFF1A0F05) }
+        val scaleRedColor = remember { Color(0xFFC62828) }
+        val tickRedColor = remember { Color(0xFFB71C1C) }
+        val vignetteBorderColor = remember { Color(0x55000000) }
+        val needleShadowColor = remember { Color(0x45000000) }
+        val needleColor = remember { Color(0xFF111111) }
+        val pivotOuterColor = remember { Color(0xFF201D1B) }
+        val pivotMidColor = remember { Color(0xFF4B4642) }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -324,136 +334,146 @@ private fun StudioAnalogVuDisplay(
                     }
                 }
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-
-                // Sfondo caldo calibrato sulle dimensioni reali del canvas (mai ellissi schiacciate)
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFFF69E2B),
-                            Color(0xFFD67412),
-                            Color(0xFF8A3E05),
-                            Color(0xFF2B1201)
-                        ),
-                        center = Offset(w / 2f, h * 0.62f),
-                        radius = maxOf(w, h) * 0.68f
-                    )
-                )
-
-                // Riflesso vitreo superiore + vignettatura perimetrale
-                drawRect(brush = glassSheenBrush)
-                drawRoundRect(
-                    color = Color(0x55000000),
-                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
-                    style = Stroke(width = 6.dp.toPx())
-                )
-
-                val pivot = Offset(w / 2f, h * 1.16f)
-                val radius = minOf(w * 0.44f, h * 0.98f)
-
-                val angleRange = 100f
-                val startAngleCanvas = 270f - (angleRange / 2f)
-                val blackSweep = (50f / 60f) * angleRange
-                val redSweep = (10f / 60f) * angleRange
-
-                // Arco scala principale (0 - 50s)
-                drawArc(
-                    color = Color(0xFF1A0F05),
-                    startAngle = startAngleCanvas,
-                    sweepAngle = blackSweep,
-                    useCenter = false,
-                    style = blackArcStroke,
-                    topLeft = Offset(pivot.x - radius, pivot.y - radius),
-                    size = Size(radius * 2, radius * 2)
-                )
-
-                // Arco zona rossa (50 - 60s)
-                drawArc(
-                    color = Color(0xFFC62828),
-                    startAngle = startAngleCanvas + blackSweep,
-                    sweepAngle = redSweep,
-                    useCenter = false,
-                    style = redArcStroke,
-                    topLeft = Offset(pivot.x - radius, pivot.y - radius),
-                    size = Size(radius * 2, radius * 2)
-                )
-
-                // Tacche graduate 0..60 (ogni 2.5s) e numeri ogni 10s
-                for (step2 in 0..24) {
-                    val tickVal = step2 * 2.5f
-                    val isMajor = step2 % 4 == 0
-                    val isMid = step2 % 2 == 0
-                    val isRed = tickVal >= 50f
-
-                    val tickAngleOff = -50f + ((tickVal / 60f) * 100f)
-                    val angleRad = Math.toRadians((270f + tickAngleOff).toDouble())
-
-                    val innerRatio = when {
-                        isMajor -> 0.89f
-                        isMid -> 0.93f
-                        else -> 0.96f
-                    }
-                    val tickInner = radius * innerRatio
-                    val tickOuter = radius
-
-                    drawLine(
-                        color = if (isRed) Color(0xFFB71C1C) else Color(0xFF1A0F05),
-                        start = Offset(
-                            pivot.x + cos(angleRad).toFloat() * tickInner,
-                            pivot.y + sin(angleRad).toFloat() * tickInner
-                        ),
-                        end = Offset(
-                            pivot.x + cos(angleRad).toFloat() * tickOuter,
-                            pivot.y + sin(angleRad).toFloat() * tickOuter
-                        ),
-                        strokeWidth = if (isMajor) tickMajorPx else tickMinorPx,
-                        cap = StrokeCap.Round
-                    )
-
-                    if (isMajor) {
-                        val majorIdx = step2 / 4
-                        val layoutResult = measuredTickLabels[majorIdx]
-                        val textR = radius * 0.76f
-                        val tx = pivot.x + cos(angleRad).toFloat() * textR
-                        val ty = pivot.y + sin(angleRad).toFloat() * textR
-                        drawText(
-                            textLayoutResult = layoutResult,
-                            topLeft = Offset(
-                                tx - layoutResult.size.width / 2f,
-                                ty - layoutResult.size.height / 2f
-                            )
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
+                        val backlightBrush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFF69E2B),
+                                Color(0xFFD67412),
+                                Color(0xFF8A3E05),
+                                Color(0xFF2B1201)
+                            ),
+                            center = Offset(w / 2f, h * 0.62f),
+                            radius = maxOf(w, h) * 0.68f
                         )
+                        val vignetteCorner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                        val vignetteStroke = Stroke(width = 6.dp.toPx())
+                        val pivot = Offset(w / 2f, h * 1.16f)
+                        val radius = minOf(w * 0.44f, h * 0.98f)
+                        val arcTopLeft = Offset(pivot.x - radius, pivot.y - radius)
+                        val arcSize = Size(radius * 2, radius * 2)
+                        val needleTop = pivot.y - radius * 1.04f
+                        val shadowOffsetX = 2.5.dp.toPx()
+                        val shadowOffsetY1 = 1.dp.toPx()
+                        val shadowOffsetY2 = 2.dp.toPx()
+                        val needleShadowWidth = needleWidthPx + 1.dp.toPx()
+                        val pivotOuterR = 16.dp.toPx()
+                        val pivotMidR = 10.dp.toPx()
+                        val pivotInnerR = 4.dp.toPx()
+
+                        onDrawBehind {
+                            // Sfondo caldo calibrato sulle dimensioni reali del canvas (zero allocazioni)
+                            drawRect(brush = backlightBrush)
+
+                            // Riflesso vitreo superiore + vignettatura perimetrale
+                            drawRect(brush = glassSheenBrush)
+                            drawRoundRect(
+                                color = vignetteBorderColor,
+                                cornerRadius = vignetteCorner,
+                                style = vignetteStroke
+                            )
+
+                            val angleRange = 100f
+                            val startAngleCanvas = 270f - (angleRange / 2f)
+                            val blackSweep = (50f / 60f) * angleRange
+                            val redSweep = (10f / 60f) * angleRange
+
+                            // Arco scala principale (0 - 50s)
+                            drawArc(
+                                color = scaleMainColor,
+                                startAngle = startAngleCanvas,
+                                sweepAngle = blackSweep,
+                                useCenter = false,
+                                style = blackArcStroke,
+                                topLeft = arcTopLeft,
+                                size = arcSize
+                            )
+
+                            // Arco zona rossa (50 - 60s)
+                            drawArc(
+                                color = scaleRedColor,
+                                startAngle = startAngleCanvas + blackSweep,
+                                sweepAngle = redSweep,
+                                useCenter = false,
+                                style = redArcStroke,
+                                topLeft = arcTopLeft,
+                                size = arcSize
+                            )
+
+                            // Tacche graduate 0..60 (ogni 2.5s) e numeri ogni 10s
+                            for (step2 in 0..24) {
+                                val tickVal = step2 * 2.5f
+                                val isMajor = step2 % 4 == 0
+                                val isMid = step2 % 2 == 0
+                                val isRed = tickVal >= 50f
+
+                                val tickAngleOff = -50f + ((tickVal / 60f) * 100f)
+                                val angleRad = Math.toRadians((270f + tickAngleOff).toDouble())
+                                val cosA = cos(angleRad).toFloat()
+                                val sinA = sin(angleRad).toFloat()
+
+                                val innerRatio = when {
+                                    isMajor -> 0.89f
+                                    isMid -> 0.93f
+                                    else -> 0.96f
+                                }
+                                val tickInner = radius * innerRatio
+
+                                drawLine(
+                                    color = if (isRed) tickRedColor else scaleMainColor,
+                                    start = Offset(pivot.x + cosA * tickInner, pivot.y + sinA * tickInner),
+                                    end = Offset(pivot.x + cosA * radius, pivot.y + sinA * radius),
+                                    strokeWidth = if (isMajor) tickMajorPx else tickMinorPx,
+                                    cap = StrokeCap.Round
+                                )
+
+                                if (isMajor) {
+                                    val majorIdx = step2 / 4
+                                    val layoutResult = measuredTickLabels[majorIdx]
+                                    val textR = radius * 0.76f
+                                    val tx = pivot.x + cosA * textR
+                                    val ty = pivot.y + sinA * textR
+                                    drawText(
+                                        textLayoutResult = layoutResult,
+                                        topLeft = Offset(
+                                            tx - layoutResult.size.width / 2f,
+                                            ty - layoutResult.size.height / 2f
+                                        )
+                                    )
+                                }
+                            }
+
+                            // Ombra morbida della lancetta sul quadrante
+                            withTransform({
+                                rotate(animatedNeedleAngleState.value, pivot)
+                            }) {
+                                drawLine(
+                                    color = needleShadowColor,
+                                    start = Offset(pivot.x + shadowOffsetX, pivot.y + shadowOffsetY1),
+                                    end = Offset(pivot.x + shadowOffsetX, needleTop + shadowOffsetY2),
+                                    strokeWidth = needleShadowWidth,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = needleColor,
+                                    start = pivot,
+                                    end = Offset(pivot.x, needleTop),
+                                    strokeWidth = needleWidthPx,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+
+                            // Perno metallico centrale a 3 strati
+                            drawCircle(color = pivotOuterColor, radius = pivotOuterR, center = pivot)
+                            drawCircle(color = pivotMidColor, radius = pivotMidR, center = pivot)
+                            drawCircle(color = needleColor, radius = pivotInnerR, center = pivot)
+                        }
                     }
-                }
-
-                // Ombra morbida della lancetta sul quadrante
-                withTransform({
-                    rotate(animatedNeedleAngle, pivot)
-                }) {
-                    val needleTop = pivot.y - radius * 1.04f
-                    drawLine(
-                        color = Color(0x45000000),
-                        start = Offset(pivot.x + 2.5.dp.toPx(), pivot.y + 1.dp.toPx()),
-                        end = Offset(pivot.x + 2.5.dp.toPx(), needleTop + 2.dp.toPx()),
-                        strokeWidth = needleWidthPx + 1.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = Color(0xFF111111),
-                        start = pivot,
-                        end = Offset(pivot.x, needleTop),
-                        strokeWidth = needleWidthPx,
-                        cap = StrokeCap.Round
-                    )
-                }
-
-                // Perno metallico centrale a 3 strati
-                drawCircle(color = Color(0xFF201D1B), radius = 16.dp.toPx(), center = pivot)
-                drawCircle(color = Color(0xFF4B4642), radius = 10.dp.toPx(), center = pivot)
-                drawCircle(color = Color(0xFF111111), radius = 4.dp.toPx(), center = pivot)
-            }
+            )
 
             // Etichetta serigrafata "SEC" in basso al centro
             Text(
@@ -534,6 +554,10 @@ private fun DesktopAnalogFaderSlider(
     val thumbWidthDp = 38.dp
     val thumbWidthPx = remember(density) { with(density) { thumbWidthDp.toPx() } }
 
+    val tickMajorLenPx = remember(density) { with(density) { 8.dp.toPx() } }
+    val tickMinorLenPx = remember(density) { with(density) { 5.dp.toPx() } }
+    val gapFromCenterPx = remember(density) { with(density) { 9.dp.toPx() } }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -605,19 +629,18 @@ private fun DesktopAnalogFaderSlider(
                     else -> tickColorMinor
                 }
                 val strokeW = if (isMajor) tickMajorPx else tickMinorPx
-                val tickLen = if (isMajor) 8.dp.toPx() else 5.dp.toPx()
-                val gapFromCenter = 9.dp.toPx()
+                val tickLen = if (isMajor) tickMajorLenPx else tickMinorLenPx
 
                 drawLine(
                     color = color,
-                    start = Offset(x, centerY - gapFromCenter - tickLen),
-                    end = Offset(x, centerY - gapFromCenter),
+                    start = Offset(x, centerY - gapFromCenterPx - tickLen),
+                    end = Offset(x, centerY - gapFromCenterPx),
                     strokeWidth = strokeW
                 )
                 drawLine(
                     color = color,
-                    start = Offset(x, centerY + gapFromCenter),
-                    end = Offset(x, centerY + gapFromCenter + tickLen),
+                    start = Offset(x, centerY + gapFromCenterPx),
+                    end = Offset(x, centerY + gapFromCenterPx + tickLen),
                     strokeWidth = strokeW
                 )
             }

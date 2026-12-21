@@ -1,17 +1,14 @@
 package com.example.crossreel.desktop
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -42,12 +39,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.awt.Desktop
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
-import kotlin.system.exitProcess
 
 fun main() = application {
     val appIcon = remember {
@@ -151,12 +145,9 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
 
     val outputSpecs by remember(selectedOrientation, detectedOutputFps) {
         derivedStateOf {
-            OutputVideoSpecs(
-                resolutionLabel = selectedOrientation.resolutionLabel,
-                formatBadge = selectedOrientation.formatBadge,
-                frameRateLabel = "${detectedOutputFps.coerceIn(24, 120)} FPS",
-                colorDepthLabel = "8-bit SDR",
-                colorSpaceBadge = "Rec.709"
+            OutputVideoSpecs.from(
+                orientation = selectedOrientation,
+                detectedFps = detectedOutputFps
             )
         }
     }
@@ -529,6 +520,63 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
+                        Text(ShootingGuideCore.CLIP_PLAN_TITLE, color = FlameOrange, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        Text(ShootingGuideCore.CLIP_PLAN_SUBTITLE, color = TextSecondary, fontSize = 12.sp)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SurfaceContainer,
+                            border = BorderStroke(1.dp, OutlineVariantColor),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ShootingGuideCore.CLIP_PLAN_PRESETS.forEachIndexed { idx, preset ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(color = OutlineVariantColor.copy(alpha = 0.55f))
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = PrimaryContainerColor,
+                                            border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.55f)),
+                                            modifier = Modifier.width(50.dp)
+                                        ) {
+                                            Text(
+                                                text = preset.reelDurationLabel,
+                                                style = TabularNumberStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Black, color = FlameOrange),
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(vertical = 6.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(preset.idealClipCount, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                                                Text("• ${preset.clipDurationRange}", color = WarmAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Text(
+                                                text = "${preset.totalRawFootage} • ${preset.directorSummary} (${preset.formatHint})",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SecondaryContainerColor.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("📐 PERCHÉ FUNZIONA QUESTO SCHEMA", color = WarmAmber, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                Text(ShootingGuideCore.CLIP_PLAN_RULE_NOTE, color = OnSecondaryContainerColor, fontSize = 11.sp)
+                            }
+                        }
                         Text("✅ COSA FARE", color = Color(0xFF4CAF50), fontWeight = FontWeight.Black, fontSize = 12.sp)
                         ShootingGuideCore.DO_TIPS.forEach { tip ->
                             Surface(
@@ -730,7 +778,6 @@ private fun DesktopMainScreen(onRequestExit: () -> Unit) {
                                             beatTimestamps = audioSession.slicePlan.beatTimestampsMs,
                                             targetDurationSec = selectedDuration,
                                             audioEnergyBuckets = audioSession.slicePlan.energyBuckets,
-                                            effectiveBpm = audioSession.slicePlan.effectiveBpm,
                                             directorStyle = selectedDirectorStyle
                                         )
                                     }

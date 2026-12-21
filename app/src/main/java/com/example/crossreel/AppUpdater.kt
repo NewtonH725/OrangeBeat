@@ -34,88 +34,58 @@ object AppUpdater {
     )
 
     suspend fun checkForUpdate(context: Context): UpdateInfo? = withContext(Dispatchers.IO) {
-        val updatesDir = File(context.cacheDir, "updates")
-        ReleaseUpdaterCore.cleanupOldUpdates(
-            updatesDir = updatesDir,
-            currentVersion = BuildConfig.VERSION_NAME,
-            extensions = TargetPlatform.ANDROID.primaryExtensions
-        )
-
         try {
-            var tagName = ""
-            var notes = ""
-            var assets = emptyList<GitHubReleaseAsset>()
-
-            val rawJson = ReleaseUpdaterCore.fetchLatestReleaseJsonText(USER_AGENT)
-            if (rawJson != null) {
-                val releaseJson = JSONObject(rawJson)
-                tagName = releaseJson.optString("tag_name", "").trim()
-                notes = releaseJson.optString("body", "").trim()
-                val assetsJson = releaseJson.optJSONArray("assets")
-                if (assetsJson != null) {
-                    assets = buildList {
-                        for (i in 0 until assetsJson.length()) {
-                            val obj = assetsJson.optJSONObject(i) ?: continue
-                            add(
-                                GitHubReleaseAsset(
-                                    name = obj.optString("name", ""),
-                                    downloadUrl = obj.optString("browser_download_url", ""),
-                                    sizeBytes = obj.optLong("size", 0L)
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (tagName.isEmpty()) {
-                tagName = ReleaseUpdaterCore.fetchLatestTagViaWebRedirect(USER_AGENT) ?: return@withContext null
-            }
-
-            val normalizedLatest = ReleaseUpdaterCore.normalizeVersion(tagName)
-            val normalizedCurrent = ReleaseUpdaterCore.normalizeVersion(BuildConfig.VERSION_NAME)
-
-            if (!ReleaseUpdaterCore.isNewerVersion(normalizedLatest, normalizedCurrent)) {
-                Log.i(TAG, "App già aggiornata ($normalizedCurrent >= $normalizedLatest)")
-                return@withContext null
-            }
-
-            if (assets.isEmpty()) {
-                assets = ReleaseUpdaterCore.buildFallbackAssets(normalizedLatest)
-            }
-
-            val selectedAsset = ReleaseUpdaterCore.selectAssetForPlatform(
-                assets = assets,
+            val resolved = ReleaseUpdaterCore.checkLatestReleaseForPlatform(
                 platform = TargetPlatform.ANDROID,
-                normalizedVersion = normalizedLatest
-            ) ?: run {
-                Log.w(TAG, "Nessun asset APK trovato nella release $normalizedLatest")
-                return@withContext null
-            }
+                currentVersion = BuildConfig.VERSION_NAME,
+                updatesDir = File(context.cacheDir, "updates"),
+                minValidBytes = MIN_VALID_APK_BYTES,
+                userAgent = USER_AGENT,
+                parseReleaseJson = ::parseReleaseJson
+            ) ?: return@withContext null
 
-            val finalFileName = ReleaseUpdaterCore.buildVersionedLocalFileName(
-                assetName = selectedAsset.name,
-                normalizedVersion = normalizedLatest,
-                platform = TargetPlatform.ANDROID
-            )
-
-            updatesDir.mkdirs()
-            val targetApk = File(updatesDir, finalFileName)
-            val alreadyReady = targetApk.exists() && targetApk.length() >= MIN_VALID_APK_BYTES
-
-            return@withContext UpdateInfo(
-                versionName = normalizedLatest,
-                apkFileName = finalFileName,
-                apkFile = targetApk,
-                downloadUrl = selectedAsset.downloadUrl,
-                expectedBytes = selectedAsset.sizeBytes,
-                releaseNotes = notes,
-                isReady = alreadyReady
+            UpdateInfo(
+                versionName = resolved.versionName,
+                apkFileName = resolved.localFileName,
+                apkFile = resolved.targetFile,
+                downloadUrl = resolved.downloadUrl,
+                expectedBytes = resolved.expectedBytes,
+                releaseNotes = resolved.releaseNotes,
+                isReady = resolved.isReady
             )
         } catch (e: Exception) {
             Log.w(TAG, "Controllo aggiornamenti non riuscito: ${e.message}")
-            return@withContext null
+            null
         }
+    }
+
+    private fun parseReleaseJson(rawJson: String): GitHubLatestRelease? {
+        val releaseJson = JSONObject(rawJson)
+        val tagName = releaseJson.optString("tag_name", "").trim()
+        val notes = releaseJson.optString("body", "").trim()
+        val assetsJson = releaseJson.optJSONArray("assets")
+        val assets = if (assetsJson != null) {
+            buildList {
+                for (i in 0 until assetsJson.length()) {
+                    val obj = assetsJson.optJSONObject(i) ?: continue
+                    add(
+                        GitHubReleaseAsset(
+                            name = obj.optString("name", ""),
+                            downloadUrl = obj.optString("browser_download_url", ""),
+                            sizeBytes = obj.optLong("size", 0L)
+                        )
+                    )
+                }
+            }
+        } else {
+            emptyList()
+        }
+        return GitHubLatestRelease(
+            tagName = tagName,
+            normalizedVersion = ReleaseUpdaterCore.normalizeVersion(tagName),
+            releaseNotes = notes,
+            assets = assets
+        )
     }
 
     suspend fun downloadUpdate(
@@ -136,13 +106,6 @@ object AppUpdater {
             expectedTotalBytes = update.expectedBytes,
             onProgress = onProgress
         )
-    }
-
-    suspend fun checkAndDownloadUpdate(context: Context): UpdateInfo? {
-        val candidate = checkForUpdate(context) ?: return null
-        if (candidate.isReady) return candidate
-        val ok = downloadUpdate(candidate) { _, _ -> }
-        return if (ok) candidate.copy(isReady = true) else null
     }
 
     fun installApk(context: Context, apkFile: File): Boolean {

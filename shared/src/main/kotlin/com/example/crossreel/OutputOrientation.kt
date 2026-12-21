@@ -31,4 +31,24 @@ data class OutputVideoSpecs(
     val frameRateLabel: String,
     val colorDepthLabel: String,
     val colorSpaceBadge: String = "Rec.709"
-)
+) {
+    companion object {
+        const val DEFAULT_OUTPUT_FPS = 30
+        const val OUTPUT_COLOR_DEPTH = "8-bit SDR"
+        const val OUTPUT_COLOR_SPACE = "Rec.709"
+
+        fun from(
+            orientation: OutputOrientation,
+            detectedFps: Int = DEFAULT_OUTPUT_FPS
+        ): OutputVideoSpecs {
+            val safeFps = if (detectedFps in 24..120) detectedFps else DEFAULT_OUTPUT_FPS
+            return OutputVideoSpecs(
+                resolutionLabel = orientation.resolutionLabel,
+                formatBadge = orientation.formatBadge,
+                frameRateLabel = "$safeFps FPS",
+                colorDepthLabel = OUTPUT_COLOR_DEPTH,
+                colorSpaceBadge = OUTPUT_COLOR_SPACE
+            )
+        }
+    }
+}

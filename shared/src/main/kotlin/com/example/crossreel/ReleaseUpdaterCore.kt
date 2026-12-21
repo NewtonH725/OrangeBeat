@@ -28,6 +28,16 @@ data class GitHubLatestRelease(
     val assets: List<GitHubReleaseAsset>
 )
 
+data class ResolvedUpdateCandidate(
+    val versionName: String,
+    val localFileName: String,
+    val targetFile: File,
+    val downloadUrl: String,
+    val expectedBytes: Long,
+    val releaseNotes: String,
+    val isReady: Boolean
+)
+
 /**
  * Motore condiviso per controllo aggiornamenti OTA su GitHub Releases (NewtonH725/OrangeBeat)
  * per tutte e tre le piattaforme (Android, Ubuntu, Windows).
@@ -38,6 +48,58 @@ object ReleaseUpdaterCore {
     const val RELEASES_LATEST_URL = "https://api.github.com/repos/NewtonH725/OrangeBeat/releases/latest"
     const val RELEASES_WEB_LATEST_URL = "https://github.com/NewtonH725/OrangeBeat/releases/latest"
     const val RELEASES_DOWNLOAD_BASE_URL = "https://github.com/NewtonH725/OrangeBeat/releases/download"
+
+    fun checkLatestReleaseForPlatform(
+        platform: TargetPlatform,
+        currentVersion: String,
+        updatesDir: File,
+        minValidBytes: Long,
+        userAgent: String,
+        parseReleaseJson: (String) -> GitHubLatestRelease?
+    ): ResolvedUpdateCandidate? {
+        cleanupOldUpdates(
+            updatesDir = updatesDir,
+            currentVersion = currentVersion,
+            extensions = platform.primaryExtensions
+        )
+
+        val parsed = fetchLatestReleaseJsonText(userAgent)?.let(parseReleaseJson)
+        val rawTag = parsed?.tagName?.trim().orEmpty().ifEmpty {
+            fetchLatestTagViaWebRedirect(userAgent).orEmpty()
+        }
+        if (rawTag.isEmpty()) return null
+
+        val normalizedLatest = normalizeVersion(rawTag)
+        val normalizedCurrent = normalizeVersion(currentVersion)
+        if (!isNewerVersion(normalizedLatest, normalizedCurrent)) return null
+
+        val assets = parsed?.assets.orEmpty().ifEmpty { buildFallbackAssets(normalizedLatest) }
+        val selectedAsset = selectAssetForPlatform(
+            assets = assets,
+            platform = platform,
+            normalizedVersion = normalizedLatest
+        ) ?: return null
+
+        val finalFileName = buildVersionedLocalFileName(
+            assetName = selectedAsset.name,
+            normalizedVersion = normalizedLatest,
+            platform = platform
+        )
+
+        updatesDir.mkdirs()
+        val targetFile = File(updatesDir, finalFileName)
+        val alreadyReady = targetFile.exists() && targetFile.length() >= minValidBytes
+
+        return ResolvedUpdateCandidate(
+            versionName = normalizedLatest,
+            localFileName = finalFileName,
+            targetFile = targetFile,
+            downloadUrl = selectedAsset.downloadUrl,
+            expectedBytes = selectedAsset.sizeBytes,
+            releaseNotes = parsed?.releaseNotes.orEmpty(),
+            isReady = alreadyReady
+        )
+    }
 
     fun detectDesktopPlatform(): TargetPlatform {
         val os = (System.getProperty("os.name") ?: "").lowercase(Locale.ROOT)

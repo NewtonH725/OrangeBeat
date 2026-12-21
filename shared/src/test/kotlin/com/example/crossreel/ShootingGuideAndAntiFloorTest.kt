@@ -11,14 +11,84 @@ class ShootingGuideAndAntiFloorTest {
     @Test
     fun shootingGuideCore_containsAllRequiredTipsAndQuickSpecs() {
         assertTrue(ShootingGuideCore.QUICK_SPECS.size >= 4)
+        assertTrue(ShootingGuideCore.QUICK_SPECS.any { it.contains("4–12") })
         assertTrue(ShootingGuideCore.DO_TIPS.size >= 5)
+        assertTrue(ShootingGuideCore.DO_TIPS.any { it.title.contains("4–12") })
         assertTrue(ShootingGuideCore.DONT_TIPS.size >= 4)
         assertTrue(ShootingGuideCore.BUTTON_LABEL.isNotBlank())
         assertTrue(ShootingGuideCore.AI_SHIELD_NOTE.contains("Anti-Pavimento", ignoreCase = true))
+        assertTrue(ShootingGuideCore.CLIP_PLAN_TITLE.isNotBlank())
+        assertTrue(ShootingGuideCore.CLIP_PLAN_SUBTITLE.isNotBlank())
+        assertTrue(ShootingGuideCore.CLIP_PLAN_RULE_NOTE.isNotBlank())
+        assertEquals(listOf(10, 15, 20, 30, 45, 60), ShootingGuideCore.CLIP_PLAN_PRESETS.map { it.reelDurationSec })
+        assertTrue(
+            ShootingGuideCore.CLIP_PLAN_PRESETS.all {
+                it.formatHint.isNotBlank() &&
+                    it.idealClipCount.isNotBlank() &&
+                    it.clipDurationRange.isNotBlank() &&
+                    it.totalRawFootage.isNotBlank() &&
+                    it.directorSummary.isNotBlank()
+            }
+        )
         assertTrue(ShootingGuideCore.DO_TIPS.all { it.badge.isNotBlank() && it.title.isNotBlank() && it.description.isNotBlank() })
         assertTrue(ShootingGuideCore.DONT_TIPS.all { it.badge.isNotBlank() && it.title.isNotBlank() && it.description.isNotBlank() })
         assertTrue(ShootingGuideCore.DONT_TIPS.any { it.badge.contains("1,5") })
         assertEquals(1500L, AiDirectorCore.MIN_IMPORT_CLIP_DURATION_MS)
+    }
+
+    @Test
+    fun recommendedClipCounts_includeAllClipsAndEnableSpeedRampsOn15sAnd30sReels() {
+        val scenarios = listOf(
+            15 to 7,  // Preset 15s: 6-8 clip da 6s
+            30 to 12  // Preset 30s: 10-14 clip da 6s
+        )
+        val director = AiDirectorCore()
+
+        for ((targetSec, clipCount) in scenarios) {
+            val clips = (0 until clipCount).map { idx ->
+                SharedVideoMetadata(
+                    id = "ideal_${targetSec}_$idx",
+                    durationMs = 6_000L,
+                    motionScore = 0.25f + (idx % 5) * 0.16f,
+                    actionPeaks = listOf(2_000L, 4_000L),
+                    motionTimeline = listOf(
+                        MotionTimelineSample(1_500L, 0.35f + (idx % 4) * 0.12f),
+                        MotionTimelineSample(3_000L, 0.65f + (idx % 3) * 0.10f),
+                        MotionTimelineSample(4_500L, 0.45f + (idx % 4) * 0.10f)
+                    ),
+                    subjectPresenceTimestampsMs = listOf(1_500L, 3_000L, 4_500L),
+                    poseSampledTimestampsMs = listOf(1_500L, 3_000L, 4_500L)
+                )
+            }
+            val targetMs = targetSec * 1000L
+            val beats = OnsetAudioAnalyzerCore.generateRegularBeats(145.0, targetMs)
+            val energy = FloatArray((targetMs / OnsetAudioAnalyzerCore.ENERGY_BUCKET_MS).toInt()) { idx ->
+                if (idx % 14 in 6..7) 0.42f else 0.84f
+            }
+
+            for (style in DirectorStyle.entries) {
+                var sawRamp = false
+                repeat(8) {
+                    val plan = director.generateEditPlan(
+                        videos = clips,
+                        beatTimestamps = beats,
+                        targetDurationSec = targetSec,
+                        audioEnergyBuckets = energy,
+                        directorStyle = style
+                    )
+                    assertEquals(
+                        "Preset consigliato ${targetSec}s ($clipCount clip, $style) deve includere 100% delle clip",
+                        (0 until clipCount).toSet(),
+                        plan.map { it.videoIndex }.toSet()
+                    )
+                    if (plan.any { it.speed > 1.3 }) sawRamp = true
+                }
+                assertTrue(
+                    "Preset consigliato ${targetSec}s ($clipCount clip, $style) deve mantenere attivi gli Speed-Ramp",
+                    sawRamp
+                )
+            }
+        }
     }
 
     @Test
@@ -77,7 +147,6 @@ class ShootingGuideAndAntiFloorTest {
                 beatTimestamps = beats,
                 targetDurationSec = 15,
                 audioEnergyBuckets = energy,
-                effectiveBpm = 140,
                 directorStyle = style
             )
             assertTrue("Piano $style non deve essere vuoto", plan.isNotEmpty())
@@ -134,7 +203,6 @@ class ShootingGuideAndAntiFloorTest {
                 beatTimestamps = beats,
                 targetDurationSec = 12,
                 audioEnergyBuckets = energy,
-                effectiveBpm = 136,
                 directorStyle = style
             )
             val tailViolations = plan.filter { it.videoIndex == 0 && it.endTimeMs > 6200L }
@@ -222,7 +290,6 @@ class ShootingGuideAndAntiFloorTest {
                 beatTimestamps = beats,
                 targetDurationSec = 22,
                 audioEnergyBuckets = energy,
-                effectiveBpm = 140,
                 directorStyle = style
             )
             val usedVideos = plan.map { it.videoIndex }.toSet()
@@ -273,7 +340,6 @@ class ShootingGuideAndAntiFloorTest {
                 beatTimestamps = beats,
                 targetDurationSec = 20,
                 audioEnergyBuckets = energy,
-                effectiveBpm = 138,
                 directorStyle = style
             )
             val usedVideos = plan.map { it.videoIndex }.toSet()
@@ -306,7 +372,6 @@ class ShootingGuideAndAntiFloorTest {
                 beatTimestamps = beats,
                 targetDurationSec = 8,
                 audioEnergyBuckets = energy,
-                effectiveBpm = 136,
                 directorStyle = style
             )
             val distinctParentTransitions = mutableListOf<Int>()

@@ -24,8 +24,6 @@ object DesktopPaths {
 
     fun getUpdatesDir(): File = File(getAppDataDir(), "updates").apply { mkdirs() }
 
-    fun getAudioCacheDir(): File = File(getAppDataDir(), "audio_cache").apply { mkdirs() }
-
     fun getBundledAudioDir(): File = File(getAppDataDir(), "bundled_audio").apply { mkdirs() }
 
     fun getDefaultVideosOutputDir(): File {

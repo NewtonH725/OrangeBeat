@@ -6,6 +6,17 @@ data class ShootingGuideTip(
     val description: String
 )
 
+data class ReelClipPlanPreset(
+    val reelDurationSec: Int,
+    val formatHint: String,
+    val idealClipCount: String,
+    val clipDurationRange: String,
+    val totalRawFootage: String,
+    val directorSummary: String
+) {
+    val reelDurationLabel: String get() = "${reelDurationSec}s"
+}
+
 /**
  * Single Source of Truth per la Guida Riprese AI condivisa tra Android (:app) e Desktop (:desktop).
  * Ogni consiglio è calibrato sui parametri reali del motore di montaggio Orange-Beat.
@@ -15,17 +26,78 @@ object ShootingGuideCore {
     const val BUTTON_LABEL = "GUIDA RIPRESE AI • COSA FARE / EVITARE"
     const val BUTTON_LABEL_SHORT = "Guida Riprese AI"
     const val SHEET_TITLE = "Guida Riprese per la Regia AI"
-    const val SHEET_SUBTITLE = "Ottimizza le clip in fase di registrazione per tagli sul beat precisi, Slow-Motion fluidi e zero falsi movimenti."
+    const val SHEET_SUBTITLE = "Ottimizza numero e durata delle clip (4–12s) per tagli sul beat precisi, Speed-Ramp fluidi e zero clip escluse."
 
     val QUICK_SPECS: List<String> = listOf(
         "1080p/4K • 60 FPS",
-        "Clip da 4–10s",
+        "Clip da 4–12s (top 5–8s)",
+        "Girato ~2× durata Reel",
         "~1s margine REC/STOP",
         "Atleta centrato"
     )
 
     const val AI_SHIELD_NOTE =
         "Filtro Anti-Pavimento AI attivo: le riprese o code finali ad alto movimento prive di soggetto (es. camminata con camera bassa) vengono penalizzate automaticamente nei momenti chiave."
+
+    const val CLIP_PLAN_TITLE = "🎬 QUANTE CLIP REGISTRARE (SCHEMINO IDEALE)"
+    const val CLIP_PLAN_SUBTITLE =
+        "Calibrato sul motore AI (137–172 BPM): più è alto il numero di clip dentro il range, meno ripetizioni vedrai; restando sotto il massimo indicato entrano tutte nel montaggio."
+
+    val CLIP_PLAN_PRESETS: List<ReelClipPlanPreset> = listOf(
+        ReelClipPlanPreset(
+            reelDurationSec = 10,
+            formatHint = "Teaser / Intro",
+            idealClipCount = "4–6 clip",
+            clipDurationRange = "4–8s / clip",
+            totalRawFootage = "~20–40s girati",
+            directorSummary = "7–10 tagli • 100% clip incluse"
+        ),
+        ReelClipPlanPreset(
+            reelDurationSec = 15,
+            formatHint = "IG Reel / Short",
+            idealClipCount = "6–8 clip (max 9)",
+            clipDurationRange = "5–8s / clip",
+            totalRawFootage = "~35–60s girati",
+            directorSummary = "10–15 tagli • 1–2× per clip"
+        ),
+        ReelClipPlanPreset(
+            reelDurationSec = 20,
+            formatHint = "Mini-WOD / Combo",
+            idealClipCount = "8–11 clip (max 12)",
+            clipDurationRange = "5–9s / clip",
+            totalRawFootage = "~45–80s girati",
+            directorSummary = "13–20 tagli • zero effetto loop"
+        ),
+        ReelClipPlanPreset(
+            reelDurationSec = 30,
+            formatHint = "Standard IG / TikTok",
+            idealClipCount = "10–14 clip (max 18)",
+            clipDurationRange = "5–10s (top 6–8s)",
+            totalRawFootage = "~60–100s girati",
+            directorSummary = "19–33 tagli • Speed-Ramp al top"
+        ),
+        ReelClipPlanPreset(
+            reelDurationSec = 45,
+            formatHint = "Recap WOD / Gara",
+            idealClipCount = "14–20 clip (max 28)",
+            clipDurationRange = "6–10s / clip",
+            totalRawFootage = "~90–140s girati",
+            directorSummary = "30–53 tagli • ritmo continuo"
+        ),
+        ReelClipPlanPreset(
+            reelDurationSec = 60,
+            formatHint = "Aftermovie intero",
+            idealClipCount = "18–25 clip (max 36)",
+            clipDurationRange = "6–12s / clip",
+            totalRawFootage = "~120–180s girati",
+            directorSummary = "40–70 tagli • rotazione piena"
+        )
+    )
+
+    const val CLIP_PLAN_RULE_NOTE =
+        "• Regola 2× (minimo 1,2×): sotto ~1,1× la durata del Reel, l'AI disattiva gli Speed-Ramp (in Bilanciato/Adrenalina) e forza Slow-Motion per coprire il tempo. Con girato ~2× hai picchi sempre freschi.\n" +
+            "• Tutte le clip dentro (N ≤ max): in stile Reference l'AI esegue ~1 taglio ogni 1,5s (~10 su 15s, ~20 su 30s), in Bilanciato/Adrenalina ~1 ogni 0,9–1,1s. Sotto il limite max tutte le clip vengono usate.\n" +
+            "• Clip lunghe 10–12s: puoi usarne il ~20–30% in meno (es. 8–10 su 30s o 12–16 su 60s), ma evita di scendere sotto 6 clip su un Reel da 30s per non dimezzare gli Speed-Ramp."
 
     val DO_TIPS: List<ShootingGuideTip> = listOf(
         ShootingGuideTip(
@@ -40,8 +112,8 @@ object ShootingGuideCore {
         ),
         ShootingGuideTip(
             badge = "DURATA IDEALE",
-            title = "Clip mirate da 4–10 secondi su un singolo gesto",
-            description = "Assicurati di avere almeno 1,5–2s continui attorno all'apice atletico (salto, incastro, trazione, sprint) per permettere lo sviluppo dello Speed-Ramp. Le serie lunghe (> 12s) vengono divise automaticamente in sotto-scene."
+            title = "Clip mirate da 4–12 secondi (fascia d'oro: 5–8s)",
+            description = "Sotto i 4s, tolto il margine REC/STOP, resta poco spazio per centrare l'apice e sviluppare uno Speed-Ramp (1,5–2s continui attorno al gesto). Tra 4 e 12s la clip resta una scena unitaria con campionamento fitto; oltre i 12s l'AI la divide in sotto-scene da 5,5–11,5s."
         ),
         ShootingGuideTip(
             badge = "POSE & MOTION",

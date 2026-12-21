@@ -6,8 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.lang.ProcessBuilder.Redirect
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class DesktopVideoProbe(
@@ -25,15 +25,18 @@ object DesktopMediaAnalyzer {
 
     suspend fun probeVideo(file: File): DesktopVideoProbe = withContext(Dispatchers.IO) {
         val ffprobe = FfmpegLocator.findFfprobe() ?: return@withContext DesktopVideoProbe(0L, null)
+        var process: Process? = null
         try {
-            val process = ProcessBuilder(
+            process = ProcessBuilder(
                 ffprobe,
                 "-v", "quiet",
                 "-print_format", "json",
                 "-show_format",
                 "-show_streams",
                 file.absolutePath
-            ).redirectErrorStream(false).start()
+            )
+                .redirectError(Redirect.DISCARD)
+                .start()
 
             val stdout = process.inputStream.bufferedReader().use { it.readText() }
             process.waitFor()
@@ -60,88 +63,96 @@ object DesktopMediaAnalyzer {
             DesktopVideoProbe(durationMs = durationMs, fps = fps)
         } catch (_: Exception) {
             DesktopVideoProbe(0L, null)
+        } finally {
+            process?.destroyForcibly()
         }
     }
 
-    suspend fun analyzeMotionAndPeaks(file: File, durationMs: Long): DesktopVideoAnalysis = withContext(Dispatchers.Default) {
-        val ffmpeg = FfmpegLocator.findFfmpeg() ?: return@withContext DesktopVideoAnalysis(0f, emptyList())
-        if (durationMs <= 0L) return@withContext DesktopVideoAnalysis(0f, emptyList())
+    suspend fun analyzeMotionAndPeaks(file: File, durationMs: Long): DesktopVideoAnalysis {
+        val ffmpeg = FfmpegLocator.findFfmpeg() ?: return DesktopVideoAnalysis(0f, emptyList())
+        if (durationMs <= 0L) return DesktopVideoAnalysis(0f, emptyList())
 
         val numFrames = (durationMs / 2000L).toInt().coerceIn(8, 22)
-        val intervalMs = durationMs / (numFrames + 1)
-        val frames = mutableListOf<ByteArray>()
-        val timestamps = mutableListOf<Long>()
-
-        for (i in 1..numFrames) {
-            val timeMs = i * intervalMs
-            val timeSec = String.format(Locale.US, "%.3f", timeMs / 1000.0)
-            val rgb = extractScaledRgbFrame(ffmpeg, file, timeSec)
-            if (rgb != null) {
-                frames.add(rgb)
-                timestamps.add(timeMs)
-            }
+        val frames = withContext(Dispatchers.IO) {
+            extractScaledRgbFramesSinglePass(ffmpeg, file, durationMs, numFrames)
         }
 
         if (frames.size < 2) {
-            return@withContext DesktopVideoAnalysis(0f, emptyList(), emptyList())
+            return DesktopVideoAnalysis(0f, emptyList(), emptyList())
         }
 
-        val motionScore = MotionSadCore.computeNormalizedSadScore(frames)
-        val motionTimeline = MotionSadCore.computeTimelineFromRgb24(frames, timestamps)
+        return withContext(Dispatchers.Default) {
+            val intervalMs = durationMs / (frames.size + 1)
+            val timestamps = List(frames.size) { idx -> (idx + 1) * intervalMs }
 
-        // Calcola i picchi energetici con finestra locale (±2 intervalli) per non farli monopolizzare da un solo segmento
-        val pairDiffs = mutableListOf<Pair<Long, Long>>()
-        for (i in 0 until frames.size - 1) {
-            val f1 = frames[i]
-            val f2 = frames[i + 1]
-            var diff = 0L
-            for (p in 0 until MotionSadCore.FRAME_RGB_BYTES) {
-                diff += abs((f1[p].toInt() and 0xFF) - (f2[p].toInt() and 0xFF))
+            val sad = MotionSadCore.analyzeRgb24(frames, timestamps)
+            val pairDiffs = sad.pairTotalDiffs
+            val globalAvg = if (pairDiffs.isNotEmpty()) {
+                pairDiffs.sum().toDouble() / pairDiffs.size
+            } else {
+                0.0
             }
-            pairDiffs.add(timestamps[i + 1] to diff)
-        }
 
-        val globalAvg = if (pairDiffs.isNotEmpty()) pairDiffs.sumOf { it.second }.toDouble() / pairDiffs.size else 0.0
-        val peaks = pairDiffs.indices.mapNotNull { idx ->
-            val wStart = (idx - 2).coerceAtLeast(0)
-            val wEnd = (idx + 2).coerceAtMost(pairDiffs.lastIndex)
-            var sum = 0.0
-            var count = 0
-            for (j in wStart..wEnd) {
-                sum += pairDiffs[j].second.toDouble()
-                count++
+            // Calcola i picchi energetici con finestra locale (±2 intervalli) per non farli monopolizzare da un solo segmento
+            val peaks = pairDiffs.indices.mapNotNull { idx ->
+                val wStart = (idx - 2).coerceAtLeast(0)
+                val wEnd = (idx + 2).coerceAtMost(pairDiffs.lastIndex)
+                var sum = 0.0
+                var count = 0
+                for (j in wStart..wEnd) {
+                    sum += pairDiffs[j].toDouble()
+                    count++
+                }
+                val localAvg = if (count > 0) sum / count else globalAvg
+                val diff = pairDiffs[idx].toDouble()
+                if (diff > localAvg * 1.25 && diff > globalAvg * 0.45) timestamps[idx + 1] else null
             }
-            val localAvg = if (count > 0) sum / count else globalAvg
-            val diff = pairDiffs[idx].second.toDouble()
-            if (diff > localAvg * 1.25 && diff > globalAvg * 0.45) pairDiffs[idx].first else null
-        }
 
-        DesktopVideoAnalysis(
-            motionScore = motionScore,
-            actionPeaksMs = peaks,
-            motionTimeline = motionTimeline
-        )
+            DesktopVideoAnalysis(
+                motionScore = sad.globalScore,
+                actionPeaksMs = peaks,
+                motionTimeline = sad.timeline
+            )
+        }
     }
 
-    private fun extractScaledRgbFrame(ffmpeg: String, file: File, timeSec: String): ByteArray? {
+    private fun extractScaledRgbFramesSinglePass(
+        ffmpeg: String,
+        file: File,
+        durationMs: Long,
+        targetFrames: Int
+    ): List<ByteArray> {
+        val sampleFps = (targetFrames.toDouble() / (durationMs / 1000.0)).coerceIn(0.1, 30.0)
+        val fpsExpr = String.format(Locale.US, "%.4f", sampleFps)
+        var process: Process? = null
         return try {
-            val process = ProcessBuilder(
+            process = ProcessBuilder(
                 ffmpeg,
                 "-v", "quiet",
-                "-ss", timeSec,
                 "-i", file.absolutePath,
-                "-frames:v", "1",
-                "-vf", "scale=${MotionSadCore.FRAME_WIDTH}:${MotionSadCore.FRAME_HEIGHT}:flags=fast_bilinear",
+                "-vf", "fps=$fpsExpr,scale=${MotionSadCore.FRAME_WIDTH}:${MotionSadCore.FRAME_HEIGHT}:flags=fast_bilinear",
+                "-frames:v", targetFrames.toString(),
                 "-f", "rawvideo",
                 "-pix_fmt", "rgb24",
                 "pipe:1"
-            ).start()
+            )
+                .redirectError(Redirect.DISCARD)
+                .start()
 
-            val bytes = process.inputStream.readNBytes(MotionSadCore.FRAME_RGB_BYTES)
+            val frames = ArrayList<ByteArray>(targetFrames)
+            process.inputStream.use { input ->
+                while (frames.size < targetFrames) {
+                    val buf = input.readNBytes(MotionSadCore.FRAME_RGB_BYTES)
+                    if (buf.size < MotionSadCore.FRAME_RGB_BYTES) break
+                    frames.add(buf)
+                }
+            }
             process.waitFor()
-            if (bytes.size == MotionSadCore.FRAME_RGB_BYTES) bytes else null
+            frames
         } catch (_: Exception) {
-            null
+            emptyList()
+        } finally {
+            process?.destroyForcibly()
         }
     }
 

@@ -11,7 +11,6 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ExportException
 import kotlinx.coroutines.suspendCancellableCoroutine
-import org.json.JSONArray
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -27,89 +26,7 @@ class VideoEditor(private val context: Context) {
 
     companion object {
         const val DEFAULT_OUTPUT_FPS = 30
-        const val OUTPUT_COLOR_DEPTH = "8-bit SDR"
-        const val OUTPUT_COLOR_SPACE = "Rec.709"
-
-        fun buildOutputSpecs(
-            orientation: OutputOrientation,
-            detectedFps: Int = DEFAULT_OUTPUT_FPS
-        ): OutputVideoSpecs {
-            val safeFps = if (detectedFps in 24..120) detectedFps else DEFAULT_OUTPUT_FPS
-            return OutputVideoSpecs(
-                resolutionLabel = orientation.resolutionLabel,
-                formatBadge = orientation.formatBadge,
-                frameRateLabel = "$safeFps FPS",
-                colorDepthLabel = OUTPUT_COLOR_DEPTH,
-                colorSpaceBadge = OUTPUT_COLOR_SPACE
-            )
-        }
-
-        fun parseEditPlanJson(jsonPlan: String): List<EditClipPlan> {
-            val planArray = JSONArray(jsonPlan)
-            val result = ArrayList<EditClipPlan>(planArray.length())
-            for (i in 0 until planArray.length()) {
-                val obj = planArray.getJSONObject(i)
-                result.add(
-                    EditClipPlan(
-                        videoIndex = obj.getInt("videoIndex"),
-                        startTimeMs = obj.getLong("startTimeMs"),
-                        endTimeMs = obj.getLong("endTimeMs"),
-                        speed = obj.optDouble("speed", 1.0),
-                        section = obj.optString("section", "DROP"),
-                        audioVolume = obj.optDouble("audioVolume", 0.0).toFloat(),
-                        flashOverride = if (obj.has("flashOverride") && !obj.isNull("flashOverride")) {
-                            obj.getBoolean("flashOverride")
-                        } else {
-                            null
-                        },
-                        kenBurnsOverride = if (obj.has("kenBurnsOverride") && !obj.isNull("kenBurnsOverride")) {
-                            obj.getBoolean("kenBurnsOverride")
-                        } else {
-                            null
-                        }
-                    )
-                )
-            }
-            return result
-        }
     }
-
-    suspend fun executeEditPlan(
-        videos: List<VideoMetadata>,
-        jsonPlan: String,
-        audioResId: Int,
-        targetDurationMs: Long,
-        colorPreset: ColorPreset = ColorPreset.NONE,
-        vfxPreset: VfxPreset = VfxPreset.NONE,
-        outputOrientation: OutputOrientation = OutputOrientation.PORTRAIT
-    ): Uri = executeEditPlan(
-        videos = videos,
-        jsonPlan = jsonPlan,
-        audioSource = AudioSource.RawResource(resId = audioResId, trackId = "raw_$audioResId"),
-        targetDurationMs = targetDurationMs,
-        colorPreset = colorPreset,
-        vfxPreset = vfxPreset,
-        outputOrientation = outputOrientation
-    )
-
-    suspend fun executeEditPlan(
-        videos: List<VideoMetadata>,
-        jsonPlan: String,
-        audioSource: AudioSource,
-        targetDurationMs: Long,
-        colorPreset: ColorPreset = ColorPreset.NONE,
-        vfxPreset: VfxPreset = VfxPreset.NONE,
-        outputOrientation: OutputOrientation = OutputOrientation.PORTRAIT
-    ): Uri = executeEditPlan(
-        videos = videos,
-        clips = parseEditPlanJson(jsonPlan),
-        audioSource = audioSource,
-        targetDurationMs = targetDurationMs,
-        colorPreset = colorPreset,
-        vfxPreset = vfxPreset,
-        outputOrientation = outputOrientation,
-        musicVolume = 1.0f
-    )
 
     suspend fun executeEditPlan(
         videos: List<VideoMetadata>,

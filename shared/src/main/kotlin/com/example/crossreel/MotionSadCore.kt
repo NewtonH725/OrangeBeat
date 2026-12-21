@@ -8,6 +8,27 @@ data class MotionTimelineSample(
     val panUniformity: Float = 0f
 )
 
+data class MotionSadAnalysis(
+    val globalScore: Float,
+    val timeline: List<MotionTimelineSample>,
+    val pairTotalDiffs: LongArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MotionSadAnalysis) return false
+        return globalScore == other.globalScore &&
+            timeline == other.timeline &&
+            pairTotalDiffs.contentEquals(other.pairTotalDiffs)
+    }
+
+    override fun hashCode(): Int {
+        var result = globalScore.hashCode()
+        result = 31 * result + timeline.hashCode()
+        result = 31 * result + pairTotalDiffs.contentHashCode()
+        return result
+    }
+}
+
 /**
  * Calcolo puro della Sum of Absolute Differences (SAD) basato su Active-Block (90° percentile / top 25%)
  * su frame 64x64 divisi in 64 blocchi 8x8. Ignora lo sfondo statico (es. riprese da treppiede).
@@ -23,143 +44,133 @@ object MotionSadCore {
     private const val TOP_ACTIVE_BLOCKS = 16 // Top 25% dei blocchi
     private const val PIXELS_PER_BLOCK = BLOCK_SIZE * BLOCK_SIZE // 64
 
-    fun computeNormalizedSadScore(rgbFrames: List<ByteArray>): Float =
-        computeActiveBlockScoreFromRgb24(rgbFrames)
-
-    fun computeActiveBlockScoreFromRgb24(rgbFrames: List<ByteArray>): Float {
-        if (rgbFrames.size < 2) return 0f
-
+    fun analyzeRgb24(
+        rgbFrames: List<ByteArray>,
+        timestampsMs: List<Long> = emptyList()
+    ): MotionSadAnalysis {
+        if (rgbFrames.size < 2) {
+            return MotionSadAnalysis(0f, emptyList(), LongArray(0))
+        }
+        val includeTimeline = timestampsMs.size >= rgbFrames.size
+        val timeline = if (includeTimeline) ArrayList<MotionTimelineSample>(rgbFrames.size - 1) else emptyList()
+        val totalDiffs = LongArray(rgbFrames.size - 1)
+        val blockDiffs = DoubleArray(TOTAL_BLOCKS)
         var pairSum = 0.0
         var validPairs = 0
-        val blockDiffs = DoubleArray(TOTAL_BLOCKS)
 
         for (i in 0 until rgbFrames.size - 1) {
-            val activeMean = computePairActiveMeanRgb24(rgbFrames[i], rgbFrames[i + 1], blockDiffs) ?: continue
-            pairSum += activeMean
+            val f1 = rgbFrames[i]
+            val f2 = rgbFrames[i + 1]
+            if (f1.size < FRAME_RGB_BYTES || f2.size < FRAME_RGB_BYTES) continue
+            blockDiffs.fill(0.0)
+            var frameDiffSum = 0L
+            for (y in 0 until FRAME_HEIGHT) {
+                val by = y / BLOCK_SIZE
+                val rowOffset = y * FRAME_WIDTH
+                for (x in 0 until FRAME_WIDTH) {
+                    val bx = x / BLOCK_SIZE
+                    val p = (rowOffset + x) * 3
+                    val d = abs((f1[p].toInt() and 0xFF) - (f2[p].toInt() and 0xFF)) +
+                        abs((f1[p + 1].toInt() and 0xFF) - (f2[p + 1].toInt() and 0xFF)) +
+                        abs((f1[p + 2].toInt() and 0xFF) - (f2[p + 2].toInt() and 0xFF))
+                    frameDiffSum += d
+                    blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
+                }
+            }
+            totalDiffs[i] = frameDiffSum
+            val (topMean, uniformity) = computePairMetricsFromBlocks(blockDiffs)
+            pairSum += topMean
             validPairs++
+            if (timeline is ArrayList<MotionTimelineSample>) {
+                val midTimeMs = (timestampsMs[i] + timestampsMs[i + 1]) / 2L
+                timeline.add(
+                    MotionTimelineSample(
+                        timeMs = midTimeMs,
+                        score = normalizeActiveMean(topMean),
+                        panUniformity = uniformity
+                    )
+                )
+            }
         }
 
-        if (validPairs == 0) return 0f
-        return normalizeActiveMean(pairSum / validPairs)
+        val globalScore = if (validPairs == 0) 0f else normalizeActiveMean(pairSum / validPairs)
+        return MotionSadAnalysis(globalScore, timeline, totalDiffs)
     }
 
-    fun computeActiveBlockScoreFromArgb(argbFrames: List<IntArray>): Float {
-        if (argbFrames.size < 2) return 0f
-
+    fun analyzeArgb(
+        argbFrames: List<IntArray>,
+        timestampsMs: List<Long> = emptyList()
+    ): MotionSadAnalysis {
+        if (argbFrames.size < 2) {
+            return MotionSadAnalysis(0f, emptyList(), LongArray(0))
+        }
+        val includeTimeline = timestampsMs.size >= argbFrames.size
+        val timeline = if (includeTimeline) ArrayList<MotionTimelineSample>(argbFrames.size - 1) else emptyList()
+        val totalDiffs = LongArray(argbFrames.size - 1)
+        val blockDiffs = DoubleArray(TOTAL_BLOCKS)
+        val pixelCount = FRAME_WIDTH * FRAME_HEIGHT
         var pairSum = 0.0
         var validPairs = 0
-        val blockDiffs = DoubleArray(TOTAL_BLOCKS)
 
         for (i in 0 until argbFrames.size - 1) {
-            val activeMean = computePairActiveMeanArgb(argbFrames[i], argbFrames[i + 1], blockDiffs) ?: continue
-            pairSum += activeMean
+            val f1 = argbFrames[i]
+            val f2 = argbFrames[i + 1]
+            if (f1.size < pixelCount || f2.size < pixelCount) continue
+            blockDiffs.fill(0.0)
+            var frameDiffSum = 0L
+            for (y in 0 until FRAME_HEIGHT) {
+                val by = y / BLOCK_SIZE
+                val rowOffset = y * FRAME_WIDTH
+                for (x in 0 until FRAME_WIDTH) {
+                    val bx = x / BLOCK_SIZE
+                    val idx = rowOffset + x
+                    val c1 = f1[idx]
+                    val c2 = f2[idx]
+                    val d = abs(((c1 ushr 16) and 0xFF) - ((c2 ushr 16) and 0xFF)) +
+                        abs(((c1 ushr 8) and 0xFF) - ((c2 ushr 8) and 0xFF)) +
+                        abs((c1 and 0xFF) - (c2 and 0xFF))
+                    frameDiffSum += d
+                    blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
+                }
+            }
+            totalDiffs[i] = frameDiffSum
+            val (topMean, uniformity) = computePairMetricsFromBlocks(blockDiffs)
+            pairSum += topMean
             validPairs++
+            if (timeline is ArrayList<MotionTimelineSample>) {
+                val midTimeMs = (timestampsMs[i] + timestampsMs[i + 1]) / 2L
+                timeline.add(
+                    MotionTimelineSample(
+                        timeMs = midTimeMs,
+                        score = normalizeActiveMean(topMean),
+                        panUniformity = uniformity
+                    )
+                )
+            }
         }
 
-        if (validPairs == 0) return 0f
-        return normalizeActiveMean(pairSum / validPairs)
+        val globalScore = if (validPairs == 0) 0f else normalizeActiveMean(pairSum / validPairs)
+        return MotionSadAnalysis(globalScore, timeline, totalDiffs)
     }
+
+    fun computeNormalizedSadScore(rgbFrames: List<ByteArray>): Float =
+        analyzeRgb24(rgbFrames).globalScore
+
+    fun computeActiveBlockScoreFromRgb24(rgbFrames: List<ByteArray>): Float =
+        analyzeRgb24(rgbFrames).globalScore
+
+    fun computeActiveBlockScoreFromArgb(argbFrames: List<IntArray>): Float =
+        analyzeArgb(argbFrames).globalScore
 
     fun computeTimelineFromRgb24(
         rgbFrames: List<ByteArray>,
         timestampsMs: List<Long>
-    ): List<MotionTimelineSample> {
-        if (rgbFrames.size < 2 || timestampsMs.size < rgbFrames.size) return emptyList()
-        val samples = ArrayList<MotionTimelineSample>(rgbFrames.size - 1)
-        val blockDiffs = DoubleArray(TOTAL_BLOCKS)
-        for (i in 0 until rgbFrames.size - 1) {
-            val metrics = computePairMetricsRgb24(rgbFrames[i], rgbFrames[i + 1], blockDiffs) ?: continue
-            val midTimeMs = (timestampsMs[i] + timestampsMs[i + 1]) / 2L
-            samples.add(
-                MotionTimelineSample(
-                    timeMs = midTimeMs,
-                    score = normalizeActiveMean(metrics.first),
-                    panUniformity = metrics.second
-                )
-            )
-        }
-        return samples
-    }
+    ): List<MotionTimelineSample> = analyzeRgb24(rgbFrames, timestampsMs).timeline
 
     fun computeTimelineFromArgb(
         argbFrames: List<IntArray>,
         timestampsMs: List<Long>
-    ): List<MotionTimelineSample> {
-        if (argbFrames.size < 2 || timestampsMs.size < argbFrames.size) return emptyList()
-        val samples = ArrayList<MotionTimelineSample>(argbFrames.size - 1)
-        val blockDiffs = DoubleArray(TOTAL_BLOCKS)
-        for (i in 0 until argbFrames.size - 1) {
-            val metrics = computePairMetricsArgb(argbFrames[i], argbFrames[i + 1], blockDiffs) ?: continue
-            val midTimeMs = (timestampsMs[i] + timestampsMs[i + 1]) / 2L
-            samples.add(
-                MotionTimelineSample(
-                    timeMs = midTimeMs,
-                    score = normalizeActiveMean(metrics.first),
-                    panUniformity = metrics.second
-                )
-            )
-        }
-        return samples
-    }
-
-    private fun computePairActiveMeanRgb24(
-        f1: ByteArray,
-        f2: ByteArray,
-        blockDiffs: DoubleArray
-    ): Double? = computePairMetricsRgb24(f1, f2, blockDiffs)?.first
-
-    private fun computePairMetricsRgb24(
-        f1: ByteArray,
-        f2: ByteArray,
-        blockDiffs: DoubleArray
-    ): Pair<Double, Float>? {
-        if (f1.size < FRAME_RGB_BYTES || f2.size < FRAME_RGB_BYTES) return null
-        blockDiffs.fill(0.0)
-        for (y in 0 until FRAME_HEIGHT) {
-            val by = y / BLOCK_SIZE
-            val rowOffset = y * FRAME_WIDTH
-            for (x in 0 until FRAME_WIDTH) {
-                val bx = x / BLOCK_SIZE
-                val p = (rowOffset + x) * 3
-                val d = abs((f1[p].toInt() and 0xFF) - (f2[p].toInt() and 0xFF)) +
-                    abs((f1[p + 1].toInt() and 0xFF) - (f2[p + 1].toInt() and 0xFF)) +
-                    abs((f1[p + 2].toInt() and 0xFF) - (f2[p + 2].toInt() and 0xFF))
-                blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
-            }
-        }
-        return computePairMetricsFromBlocks(blockDiffs)
-    }
-
-    private fun computePairActiveMeanArgb(
-        f1: IntArray,
-        f2: IntArray,
-        blockDiffs: DoubleArray
-    ): Double? = computePairMetricsArgb(f1, f2, blockDiffs)?.first
-
-    private fun computePairMetricsArgb(
-        f1: IntArray,
-        f2: IntArray,
-        blockDiffs: DoubleArray
-    ): Pair<Double, Float>? {
-        val pixelCount = FRAME_WIDTH * FRAME_HEIGHT
-        if (f1.size < pixelCount || f2.size < pixelCount) return null
-        blockDiffs.fill(0.0)
-        for (y in 0 until FRAME_HEIGHT) {
-            val by = y / BLOCK_SIZE
-            val rowOffset = y * FRAME_WIDTH
-            for (x in 0 until FRAME_WIDTH) {
-                val bx = x / BLOCK_SIZE
-                val idx = rowOffset + x
-                val c1 = f1[idx]
-                val c2 = f2[idx]
-                val d = abs(((c1 ushr 16) and 0xFF) - ((c2 ushr 16) and 0xFF)) +
-                    abs(((c1 ushr 8) and 0xFF) - ((c2 ushr 8) and 0xFF)) +
-                    abs((c1 and 0xFF) - (c2 and 0xFF))
-                blockDiffs[by * BLOCKS_PER_AXIS + bx] += d.toDouble()
-            }
-        }
-        return computePairMetricsFromBlocks(blockDiffs)
-    }
+    ): List<MotionTimelineSample> = analyzeArgb(argbFrames, timestampsMs).timeline
 
     private fun computePairMetricsFromBlocks(blockDiffs: DoubleArray): Pair<Double, Float> {
         for (b in 0 until TOTAL_BLOCKS) {

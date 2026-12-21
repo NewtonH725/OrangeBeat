@@ -19,7 +19,6 @@ class AiDirector {
         beatTimestamps: List<Long>,
         targetDurationSec: Int,
         audioEnergyBuckets: FloatArray = FloatArray(0),
-        effectiveBpm: Int = 136,
         directorStyle: DirectorStyle = DirectorStyle.BALANCED
     ): List<EditClipPlan> {
         val sharedVideos = videos.map {
@@ -38,28 +37,8 @@ class AiDirector {
             beatTimestamps = beatTimestamps,
             targetDurationSec = targetDurationSec,
             audioEnergyBuckets = audioEnergyBuckets,
-            effectiveBpm = effectiveBpm,
             directorStyle = directorStyle
         )
-    }
-
-    fun generateEditPlanLocal(
-        videos: List<VideoMetadata>,
-        beatTimestamps: List<Long>,
-        targetDurationSec: Int,
-        audioEnergyBuckets: FloatArray = FloatArray(0),
-        effectiveBpm: Int = 136,
-        directorStyle: DirectorStyle = DirectorStyle.BALANCED
-    ): String {
-        val clips = generateEditPlanClips(
-            videos = videos,
-            beatTimestamps = beatTimestamps,
-            targetDurationSec = targetDurationSec,
-            audioEnergyBuckets = audioEnergyBuckets,
-            effectiveBpm = effectiveBpm,
-            directorStyle = directorStyle
-        )
-        return AiDirectorCore.toJsonString(clips)
     }
 }
 

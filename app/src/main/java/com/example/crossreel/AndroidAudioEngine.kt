@@ -61,27 +61,40 @@ object AndroidAudioEngine {
     ): AndroidAudioSession {
         val genre = MusicGenre.fromInput(genreInput)
 
-        val (spec, variationSeed) = withContext(Dispatchers.IO) {
+        val pick = withContext(Dispatchers.IO) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val bagRaw = prefs.getString("$PREF_BAG_PREFIX${genre.key}", "").orEmpty()
-            val currentBag = bagRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            val lastPicked = prefs.getString("$PREF_LAST_PREFIX${genre.key}", null)
+            val store = object : BagHistoryStore {
+                override fun readBagIds(genreKey: String): List<String> =
+                    prefs.getString("$PREF_BAG_PREFIX$genreKey", "")
+                        .orEmpty()
+                        .split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
 
-            val pick = ShuffleBagSelector.selectNextTrack(
-                genre = genre,
-                currentBagIds = currentBag,
-                lastPickedId = lastPicked
-            )
-            val seed = prefs.getInt("$PREF_SEED_PREFIX${pick.track.id}", 0)
+                override fun readLastPickedId(genreKey: String): String? =
+                    prefs.getString("$PREF_LAST_PREFIX$genreKey", null)
 
-            prefs.edit()
-                .putString("$PREF_BAG_PREFIX${genre.key}", pick.remainingBagIds.joinToString(","))
-                .putString("$PREF_LAST_PREFIX${genre.key}", pick.lastPickedId)
-                .putInt("$PREF_SEED_PREFIX${pick.track.id}", seed + 1)
-                .apply()
+                override fun readVariationSeed(trackId: String): Int =
+                    prefs.getInt("$PREF_SEED_PREFIX$trackId", 0)
 
-            pick.track to seed
+                override fun saveSelection(
+                    genreKey: String,
+                    remainingBagIds: List<String>,
+                    lastPickedId: String,
+                    trackId: String,
+                    nextVariationSeed: Int
+                ) {
+                    prefs.edit()
+                        .putString("$PREF_BAG_PREFIX$genreKey", remainingBagIds.joinToString(","))
+                        .putString("$PREF_LAST_PREFIX$genreKey", lastPickedId)
+                        .putInt("$PREF_SEED_PREFIX$trackId", nextVariationSeed)
+                        .apply()
+                }
+            }
+            ShuffleBagSelector.selectNextTrackWithHistory(genre, store)
         }
+        val spec = pick.track
+        val variationSeed = pick.variationSeed
 
         val resId = resolveRawResId(spec.id)
         val slicePlan = analyzeTrackOnDefault(context, resId, spec.nominalBpm, targetDurationMs, variationSeed)
@@ -125,11 +138,9 @@ object AndroidAudioEngine {
             } catch (e: Exception) {
                 Log.w(TAG, "Analisi audio fallita per resId=$resId, uso fallback deterministico", e)
                 deferred.complete(
-                    OnsetAudioAnalyzerCore.buildOptimalSlicePlan(
-                        accumulator = OnsetAudioAnalyzerCore.FeatureAccumulator(),
-                        targetDurationMs = targetDurationMs,
+                    OnsetAudioAnalyzerCore.buildFallbackSlicePlan(
                         nominalBpm = nominalBpm,
-                        variationSeed = variationSeed
+                        targetDurationMs = targetDurationMs
                     )
                 )
             }
@@ -145,11 +156,9 @@ object AndroidAudioEngine {
 
         Log.w(TAG, "Timeout decodifica audio ($DECODE_TIMEOUT_MS ms), uso griglia fallback")
         deferred.cancel()
-        OnsetAudioAnalyzerCore.buildOptimalSlicePlan(
-            accumulator = OnsetAudioAnalyzerCore.FeatureAccumulator(),
-            targetDurationMs = targetDurationMs,
+        OnsetAudioAnalyzerCore.buildFallbackSlicePlan(
             nominalBpm = nominalBpm,
-            variationSeed = variationSeed
+            targetDurationMs = targetDurationMs
         )
     }
 

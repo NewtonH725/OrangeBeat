@@ -35,6 +35,24 @@ data class ShufflePickResult(
     val lastPickedId: String
 )
 
+data class TrackPickWithSeed(
+    val track: BundledTrackSpec,
+    val variationSeed: Int
+)
+
+interface BagHistoryStore {
+    fun readBagIds(genreKey: String): List<String>
+    fun readLastPickedId(genreKey: String): String?
+    fun readVariationSeed(trackId: String): Int
+    fun saveSelection(
+        genreKey: String,
+        remainingBagIds: List<String>,
+        lastPickedId: String,
+        trackId: String,
+        nextVariationSeed: Int
+    )
+}
+
 /**
  * Registro unico e deterministico delle 16 tracce high-octane condiviso tra Android e Desktop.
  */
@@ -107,5 +125,27 @@ object ShuffleBagSelector {
             remainingBagIds = activeBag.drop(1),
             lastPickedId = chosenSpec.id
         )
+    }
+
+    fun selectNextTrackWithHistory(
+        genre: MusicGenre,
+        store: BagHistoryStore,
+        random: Random = Random.Default
+    ): TrackPickWithSeed {
+        val pick = selectNextTrack(
+            genre = genre,
+            currentBagIds = store.readBagIds(genre.key),
+            lastPickedId = store.readLastPickedId(genre.key),
+            random = random
+        )
+        val seed = store.readVariationSeed(pick.track.id)
+        store.saveSelection(
+            genreKey = genre.key,
+            remainingBagIds = pick.remainingBagIds,
+            lastPickedId = pick.lastPickedId,
+            trackId = pick.track.id,
+            nextVariationSeed = seed + 1
+        )
+        return TrackPickWithSeed(track = pick.track, variationSeed = seed)
     }
 }

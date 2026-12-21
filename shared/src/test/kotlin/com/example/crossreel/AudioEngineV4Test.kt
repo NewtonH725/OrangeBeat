@@ -141,8 +141,7 @@ class AudioEngineV4Test {
             videos = videos,
             beatTimestamps = beats,
             targetDurationSec = 15,
-            audioEnergyBuckets = highEnergy,
-            effectiveBpm = 140
+            audioEnergyBuckets = highEnergy
         )
 
         assertTrue("Il piano non deve essere vuoto", plan.isNotEmpty())

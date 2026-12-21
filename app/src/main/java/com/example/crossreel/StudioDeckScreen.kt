@@ -7,9 +7,6 @@ import android.net.Uri
 import android.view.Surface
 import android.view.TextureView
 import androidx.annotation.OptIn
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -26,13 +23,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -53,6 +50,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,10 +68,9 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.crossreel.ui.theme.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -385,7 +382,7 @@ fun StudioDeckContent(
         outputOrientation = selectedOrientation,
         colorPreset = selectedColorPreset,
         vfxPreset = selectedVfxPreset,
-        playheadMs = playheadMs,
+        playheadMsProvider = { playheadMs },
         isPlaying = isPlaying,
         isGenerating = isGenerating,
         canUndo = canUndo,
@@ -424,12 +421,9 @@ fun StudioDeckContent(
     // 3. Card Hardware TIMELINE • BEAT-SNAP (Render 2)
     StudioTimelineCard(
         videoUris = selectedVideos,
-        clips = clips,
         positions = positions,
         selectedClipIndex = safeSelectedIndex,
         sourceDurationMs = activeClip?.let { sourceDurationFor(it.videoIndex) } ?: 6000L,
-        totalDurationMs = totalDurationMs,
-        playheadMs = playheadMs,
         beatSnapEnabled = beatSnapEnabled,
         onToggleBeatSnap = onToggleBeatSnap,
         onSelectClip = { idx ->
@@ -507,7 +501,7 @@ fun StudioDeckContent(
     // 3b. Card Autonoma WAVEFORM & BEAT GRID (Slide 03 / Img 2)
     AmberWaveformWindow(
         totalDurationMs = totalDurationMs,
-        playheadMs = playheadMs,
+        playheadMsProvider = { playheadMs },
         beatTimestampsMs = audioSession?.slicePlan?.beatTimestampsMs ?: emptyList(),
         energyBuckets = audioSession?.slicePlan?.energyBuckets ?: FloatArray(0),
         onScrub = { newMs ->
@@ -587,40 +581,7 @@ fun StudioDeckContent(
     Spacer(modifier = Modifier.height(12.dp))
 
     if (isGenerating) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = SurfaceContainerHigh,
-            border = BorderStroke(1.dp, FlameOrange.copy(alpha = 0.5f))
-        ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = FlameOrange,
-                    trackColor = SurfaceContainerHighest
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
-                        color = FlameOrange,
-                        strokeWidth = 3.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = generationStatus,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                }
-            }
-        }
+        GenerationProgressCard(status = generationStatus)
     } else {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -668,29 +629,11 @@ fun StudioDeckContent(
 
     if (savedVideoUri != null && !isGenerating) {
         Spacer(modifier = Modifier.height(16.dp))
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onOpenSavedVideo(savedVideoUri) },
-            shape = RoundedCornerShape(24.dp),
-            color = PrimaryContainerColor,
-            border = BorderStroke(1.5.dp, FlameOrange)
-        ) {
-            Row(
-                modifier = Modifier.padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "▶  REEL ESPORTATO! TOCCA PER GUARDARLO",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.8.sp
-                    ),
-                    color = Color.White
-                )
-            }
-        }
+        ExportReadyBanner(
+            text = "REEL ESPORTATO! TOCCA PER GUARDARLO",
+            showPlayIcon = true,
+            onClick = { onOpenSavedVideo(savedVideoUri) }
+        )
     } else if (generationStatus.isNotEmpty() && !isGenerating && generationStatus.startsWith("ERRORE")) {
         Spacer(modifier = Modifier.height(12.dp))
         Text(
@@ -717,7 +660,7 @@ private fun StudioLiveMonitorCard(
     outputOrientation: OutputOrientation,
     colorPreset: ColorPreset,
     vfxPreset: VfxPreset,
-    playheadMs: Long,
+    playheadMsProvider: () -> Long,
     isPlaying: Boolean,
     isGenerating: Boolean,
     canUndo: Boolean,
@@ -729,6 +672,10 @@ private fun StudioLiveMonitorCard(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentPlayheadProvider by rememberUpdatedState(playheadMsProvider)
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val latestPositions by rememberUpdatedState(positions)
+    val latestTotalDurationMs by rememberUpdatedState(totalDurationMs)
 
     val videoPlayer = remember(context) {
         val videoLoadControl = DefaultLoadControl.Builder()
@@ -879,19 +826,20 @@ private fun StudioLiveMonitorCard(
         }
     }
 
-    val latestPositions by rememberUpdatedState(positions)
-
-    val pauseSeekSignature = remember(playheadMs, positions) {
-        val p = StudioTimelineCore.findClipAtTimelineMs(positions, playheadMs)
-        listOf(playheadMs, p?.index ?: -1, p?.clip?.videoIndex ?: -1, p?.clip?.startTimeMs ?: 0L, p?.clip?.endTimeMs ?: 0L)
-    }
-
-    // Sincronizzazione seek quando in pausa (ignora cambi di volume/flash per non disturbare)
-    LaunchedEffect(pauseSeekSignature, isPlaying, isGenerating) {
-        if (!isGenerating && !isPlaying && latestPositions.isNotEmpty()) {
-            val targetPos = StudioTimelineCore.findClipAtTimelineMs(latestPositions, playheadMs) ?: return@LaunchedEffect
+    // Sincronizzazione seek quando in pausa (snapshotFlow evita recomposition di StudioLiveMonitorCard a 30Hz)
+    LaunchedEffect(videoPlayer, musicPlayer, isGenerating) {
+        snapshotFlow {
+            if (isGenerating || currentIsPlaying || latestPositions.isEmpty()) {
+                null
+            } else {
+                val posMs = currentPlayheadProvider()
+                val targetPos = StudioTimelineCore.findClipAtTimelineMs(latestPositions, posMs)
+                if (targetPos != null) Triple(posMs, targetPos, latestTotalDurationMs) else null
+            }
+        }.collectLatest { state ->
+            val (posMs, targetPos, totalMs) = state ?: return@collectLatest
             val clipSpeed = targetPos.clip.speed.toFloat().coerceIn(0.25f, 4f)
-            val offsetInTimeline = (playheadMs - targetPos.timelineStartMs).coerceAtLeast(0L)
+            val offsetInTimeline = (posMs - targetPos.timelineStartMs).coerceAtLeast(0L)
             val offsetInClipMedia = (offsetInTimeline * clipSpeed).roundToLong()
                 .coerceIn(0L, (targetPos.clip.endTimeMs - targetPos.clip.startTimeMs).coerceAtLeast(0L))
 
@@ -903,26 +851,28 @@ private fun StudioLiveMonitorCard(
                 videoPlayer.seekTo(targetPos.index, offsetInClipMedia)
             }
             if (musicPlayer.mediaItemCount > 0) {
-                musicPlayer.seekTo(playheadMs.coerceIn(0L, totalDurationMs))
+                musicPlayer.seekTo(posMs.coerceIn(0L, totalMs))
             }
         }
     }
 
-    // Loop di play sincronizzato a ~30fps: legge latestPositions per aggiornare volume e speed live senza seek
+    // Loop di play sincronizzato a ~30fps: aggiorna PlaybackParameters/volume solo al cambio clip/parametri
     LaunchedEffect(isPlaying, isGenerating) {
         if (!isGenerating && isPlaying && latestPositions.isNotEmpty()) {
-            val startTarget = StudioTimelineCore.findClipAtTimelineMs(latestPositions, playheadMs) ?: latestPositions.first()
-            val startSpeed = startTarget.clip.speed.toFloat().coerceIn(0.25f, 4f)
-            val offsetInTl = (playheadMs - startTarget.timelineStartMs).coerceAtLeast(0L)
-            val offsetMedia = (offsetInTl * startSpeed).roundToLong()
+            val startPosMs = currentPlayheadProvider()
+            val startTarget = StudioTimelineCore.findClipAtTimelineMs(latestPositions, startPosMs) ?: latestPositions.first()
+            var appliedSpeed = startTarget.clip.speed.toFloat().coerceIn(0.25f, 4f)
+            var appliedVolume = startTarget.clip.audioVolume.coerceIn(0f, 1f)
+            val offsetInTl = (startPosMs - startTarget.timelineStartMs).coerceAtLeast(0L)
+            val offsetMedia = (offsetInTl * appliedSpeed).roundToLong()
             if (startTarget.index < videoPlayer.mediaItemCount) {
                 videoPlayer.seekTo(startTarget.index, offsetMedia)
             }
             if (musicPlayer.mediaItemCount > 0) {
-                musicPlayer.seekTo(playheadMs.coerceIn(0L, totalDurationMs))
+                musicPlayer.seekTo(startPosMs.coerceIn(0L, latestTotalDurationMs))
             }
-            videoPlayer.setPlaybackParameters(PlaybackParameters(startSpeed))
-            videoPlayer.volume = startTarget.clip.audioVolume.coerceIn(0f, 1f)
+            videoPlayer.setPlaybackParameters(PlaybackParameters(appliedSpeed))
+            videoPlayer.volume = appliedVolume
             videoPlayer.playWhenReady = true
             musicPlayer.playWhenReady = true
 
@@ -932,12 +882,19 @@ private fun StudioLiveMonitorCard(
                 val curIdx = videoPlayer.currentMediaItemIndex.coerceIn(0, activePositions.lastIndex)
                 val pos = activePositions[curIdx]
                 val clipSpeed = pos.clip.speed.toFloat().coerceIn(0.25f, 4f)
-                videoPlayer.setPlaybackParameters(PlaybackParameters(clipSpeed))
-                videoPlayer.volume = pos.clip.audioVolume.coerceIn(0f, 1f)
+                val clipVolume = pos.clip.audioVolume.coerceIn(0f, 1f)
+                if (clipSpeed != appliedSpeed) {
+                    appliedSpeed = clipSpeed
+                    videoPlayer.setPlaybackParameters(PlaybackParameters(clipSpeed))
+                }
+                if (clipVolume != appliedVolume) {
+                    appliedVolume = clipVolume
+                    videoPlayer.volume = clipVolume
+                }
 
                 val inMediaPos = videoPlayer.currentPosition.coerceAtLeast(0L)
                 val timelinePos = (pos.timelineStartMs + (inMediaPos / clipSpeed).roundToLong())
-                    .coerceIn(0L, totalDurationMs)
+                    .coerceIn(0L, latestTotalDurationMs)
                 onPlayheadUpdated(timelinePos, curIdx)
                 delay(33L)
             }
@@ -945,38 +902,6 @@ private fun StudioLiveMonitorCard(
             videoPlayer.playWhenReady = false
             musicPlayer.playWhenReady = false
         }
-    }
-
-    val currentPosInfo = remember(positions, playheadMs) {
-        StudioTimelineCore.findClipAtTimelineMs(positions, playheadMs)
-    }
-    val currentClip = currentPosInfo?.clip
-
-    LaunchedEffect(currentClip?.audioVolume, currentClip?.speed, isGenerating) {
-        if (!isGenerating && currentClip != null) {
-            videoPlayer.volume = currentClip.audioVolume.coerceIn(0f, 1f)
-            videoPlayer.setPlaybackParameters(
-                PlaybackParameters(currentClip.speed.toFloat().coerceIn(0.25f, 4f))
-            )
-        }
-    }
-    val relativeInClipMs = currentPosInfo?.let { (playheadMs - it.timelineStartMs).coerceAtLeast(0L) } ?: 0L
-    val clipProgress = currentPosInfo?.let {
-        if (it.timelineDurationMs > 0L) (relativeInClipMs.toFloat() / it.timelineDurationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    } ?: 0f
-
-    val kenBurnsScale = if (currentClip != null && StudioTimelineCore.isKenBurnsEffective(currentClip)) {
-        1.0f + 0.12f * clipProgress
-    } else {
-        1.0f
-    }
-    val flashAlpha = if (currentClip != null &&
-        StudioTimelineCore.isFlashEffective(currentClip, vfxPreset) &&
-        relativeInClipMs < 130L
-    ) {
-        (1f - (relativeInClipMs / 130f)).coerceIn(0f, 1f) * 0.72f
-    } else {
-        0f
     }
 
     AnalogRackPanel(
@@ -1005,8 +930,19 @@ private fun StudioLiveMonitorCard(
                         .aspectRatio(aspectRatio)
                         .clip(RoundedCornerShape(6.dp))
                         .graphicsLayer {
-                            scaleX = kenBurnsScale
-                            scaleY = kenBurnsScale
+                            val curPosMs = currentPlayheadProvider()
+                            val posInfo = StudioTimelineCore.findClipAtTimelineMs(latestPositions, curPosMs)
+                            val scale = if (posInfo != null && StudioTimelineCore.isKenBurnsEffective(posInfo.clip)) {
+                                val relMs = (curPosMs - posInfo.timelineStartMs).coerceAtLeast(0L)
+                                val progress = if (posInfo.timelineDurationMs > 0L) {
+                                    (relMs.toFloat() / posInfo.timelineDurationMs.toFloat()).coerceIn(0f, 1f)
+                                } else 0f
+                                1.0f + 0.12f * progress
+                            } else {
+                                1.0f
+                            }
+                            scaleX = scale
+                            scaleY = scale
                         }
                 ) {
                     AndroidView(
@@ -1037,13 +973,25 @@ private fun StudioLiveMonitorCard(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    if (flashAlpha > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.White.copy(alpha = flashAlpha))
-                        )
-                    }
+                    // Overlay Flash renderizzato in drawBehind (zero recomposition a 30Hz)
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                val curPosMs = currentPlayheadProvider()
+                                val posInfo = StudioTimelineCore.findClipAtTimelineMs(latestPositions, curPosMs)
+                                val relMs = posInfo?.let { (curPosMs - it.timelineStartMs).coerceAtLeast(0L) } ?: 0L
+                                if (posInfo != null &&
+                                    StudioTimelineCore.isFlashEffective(posInfo.clip, vfxPreset) &&
+                                    relMs < 130L
+                                ) {
+                                    val alpha = (1f - (relMs / 130f)).coerceIn(0f, 1f) * 0.72f
+                                    if (alpha > 0.01f) {
+                                        drawRect(Color.White, alpha = alpha)
+                                    }
+                                }
+                            }
+                    )
                 }
 
                 // Badge discreto preset Color / VFX attivi nell'angolo
@@ -1073,11 +1021,11 @@ private fun StudioLiveMonitorCard(
             EngravedHardwareDivider()
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Barra inferiore monitor: Display 7-Segmenti Ambra + Tasti Tape-Deck 3+1
-            SevenSegmentTimecodeDisplay(
-                timecodeText = "${formatTimecode(playheadMs)} / ${formatTimecode(totalDurationMs)}",
-                sectionLabel = (currentClip?.section ?: "STUDIO").uppercase(),
-                isSectionLedOn = currentClip != null
+            // Barra inferiore monitor: solo questo blocco rilegge playheadMs per il display 7-segmenti
+            LiveMonitorTimecodeBar(
+                playheadMsProvider = currentPlayheadProvider,
+                positions = positions,
+                totalDurationMs = totalDurationMs
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -1097,18 +1045,32 @@ private fun StudioLiveMonitorCard(
     }
 }
 
+@Composable
+private fun LiveMonitorTimecodeBar(
+    playheadMsProvider: () -> Long,
+    positions: List<StudioClipPosition>,
+    totalDurationMs: Long
+) {
+    val curPlayhead = playheadMsProvider()
+    val currentClip = remember(positions, curPlayhead) {
+        StudioTimelineCore.findClipAtTimelineMs(positions, curPlayhead)?.clip
+    }
+    SevenSegmentTimecodeDisplay(
+        timecodeText = "${formatTimecode(curPlayhead)} / ${formatTimecode(totalDurationMs)}",
+        sectionLabel = (currentClip?.section ?: "STUDIO").uppercase(),
+        isSectionLedOn = currentClip != null
+    )
+}
+
 /**
  * Card Hardware SLIP FINESTRA & TIMELINE • BEAT-SNAP (fedele alla Slide 02 / Img 4).
  */
 @Composable
 private fun StudioTimelineCard(
     videoUris: List<Uri>,
-    clips: List<EditClipPlan>,
     positions: List<StudioClipPosition>,
     selectedClipIndex: Int,
     sourceDurationMs: Long,
-    totalDurationMs: Long,
-    playheadMs: Long,
     beatSnapEnabled: Boolean,
     onToggleBeatSnap: () -> Unit,
     onSelectClip: (Int) -> Unit,
@@ -1120,14 +1082,15 @@ private fun StudioTimelineCard(
     onAddClip: () -> Unit,
     onDeleteClip: () -> Unit
 ) {
-    val activeClip = clips.getOrNull(selectedClipIndex)
+    val activePos = positions.getOrNull(selectedClipIndex)
+    val activeClip = activePos?.clip
     val listState = rememberLazyListState()
     val thumbOverlayBrush = remember {
         Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
     }
 
     LaunchedEffect(selectedClipIndex) {
-        if (selectedClipIndex in clips.indices) {
+        if (selectedClipIndex in positions.indices) {
             listState.animateScrollToItem(selectedClipIndex)
         }
     }
@@ -1319,7 +1282,6 @@ private fun StudioTimelineCard(
 
                             if (isSelected) {
                                 TrimRightHandle(
-                                    currentDurationMs = pos.timelineDurationMs,
                                     onGestureStart = onGestureStart,
                                     onDragDeltaMs = { deltaMs ->
                                         onTrimClipEnd(pos.timelineDurationMs + deltaMs)
@@ -1371,7 +1333,7 @@ private fun StudioTimelineCard(
             )
             MiniRackAction(
                 text = "SPOSTA ▶",
-                enabled = selectedClipIndex < clips.lastIndex,
+                enabled = selectedClipIndex < positions.lastIndex,
                 modifier = Modifier.weight(1f),
                 onClick = onMoveRight
             )
@@ -1383,7 +1345,7 @@ private fun StudioTimelineCard(
             )
             MiniRackAction(
                 text = "✕ RIMUOVI",
-                enabled = clips.size > 1,
+                enabled = positions.size > 1,
                 modifier = Modifier.weight(1f),
                 onClick = onDeleteClip
             )
@@ -1392,70 +1354,21 @@ private fun StudioTimelineCard(
 }
 
 @Composable
-private fun KnurledTrimHandle() {
-    val steelBrush = remember {
-        Brush.horizontalGradient(
-            listOf(Color(0xFF474340), Color(0xFF8C8680), Color(0xFF33302D))
-        )
-    }
-    Box(
-        modifier = Modifier
-            .width(16.dp)
-            .height(96.dp)
-            .shadow(8.dp, RoundedCornerShape(4.dp))
-            .clip(RoundedCornerShape(4.dp))
-            .drawWithCache {
-                val cr = CornerRadius(4.dp.toPx())
-                val coreBrush = Brush.verticalGradient(listOf(Color(0xFFFFCA8A), FlameOrange, Color(0xFFD64B00)))
-                val borderStroke = Stroke(width = 1.dp.toPx())
-                onDrawBehind {
-                    drawRoundRect(brush = steelBrush, cornerRadius = cr)
-                    drawRoundRect(color = Color(0xFF0A0908), cornerRadius = cr, style = borderStroke)
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.35f),
-                        start = Offset(2f, 2f),
-                        end = Offset(size.width - 2f, 2f),
-                        strokeWidth = 1.5f
-                    )
-                    val coreW = 4.dp.toPx()
-                    val cx = (size.width - coreW) / 2f
-                    drawRoundRect(
-                        color = FlameOrange.copy(alpha = 0.45f),
-                        topLeft = Offset(cx - 1.5f, size.height * 0.14f),
-                        size = Size(coreW + 3f, size.height * 0.72f),
-                        cornerRadius = CornerRadius(2f)
-                    )
-                    drawRoundRect(
-                        brush = coreBrush,
-                        topLeft = Offset(cx, size.height * 0.16f),
-                        size = Size(coreW, size.height * 0.68f),
-                        cornerRadius = CornerRadius(1.5f)
-                    )
-                }
-            }
-    )
-}
-
-@Composable
-private fun TrimRightHandle(
-    currentDurationMs: Long,
-    onGestureStart: () -> Unit = {},
-    onDragDeltaMs: (Long) -> Unit
+private fun MetallicTrimHandle(
+    width: Dp,
+    coreWidth: Dp,
+    highlightCenterHex: Long,
+    coreGlowAlpha: Float,
+    modifier: Modifier = Modifier
 ) {
-    val density = LocalDensity.current
-    val steelBrush = remember {
+    val steelBrush = remember(highlightCenterHex) {
         Brush.horizontalGradient(
-            listOf(Color(0xFF474340), Color(0xFF918B85), Color(0xFF33302D))
+            listOf(Color(0xFF474340), Color(highlightCenterHex), Color(0xFF33302D))
         )
     }
-    var accumulatedPx by remember { mutableFloatStateOf(0f) }
-    val pxPer100Ms = remember(density) { with(density) { 10.dp.toPx() } }
-    val currentOnGestureStart by rememberUpdatedState(onGestureStart)
-    val currentOnDragDeltaMs by rememberUpdatedState(onDragDeltaMs)
-
     Box(
-        modifier = Modifier
-            .width(18.dp)
+        modifier = modifier
+            .width(width)
             .height(96.dp)
             .shadow(8.dp, RoundedCornerShape(4.dp))
             .clip(RoundedCornerShape(4.dp))
@@ -1463,19 +1376,22 @@ private fun TrimRightHandle(
                 val cr = CornerRadius(4.dp.toPx())
                 val coreBrush = Brush.verticalGradient(listOf(Color(0xFFFFCA8A), FlameOrange, Color(0xFFD64B00)))
                 val borderStroke = Stroke(width = 1.dp.toPx())
+                val coreW = coreWidth.toPx()
+                val glowColor = FlameOrange.copy(alpha = coreGlowAlpha)
+                val borderColor = Color(0xFF0A0908)
+                val topHighlightColor = Color.White.copy(alpha = 0.35f)
                 onDrawBehind {
                     drawRoundRect(brush = steelBrush, cornerRadius = cr)
-                    drawRoundRect(color = Color(0xFF0A0908), cornerRadius = cr, style = borderStroke)
+                    drawRoundRect(color = borderColor, cornerRadius = cr, style = borderStroke)
                     drawLine(
-                        color = Color.White.copy(alpha = 0.35f),
+                        color = topHighlightColor,
                         start = Offset(2f, 2f),
                         end = Offset(size.width - 2f, 2f),
                         strokeWidth = 1.5f
                     )
-                    val coreW = 4.5.dp.toPx()
                     val cx = (size.width - coreW) / 2f
                     drawRoundRect(
-                        color = FlameOrange.copy(alpha = 0.5f),
+                        color = glowColor,
                         topLeft = Offset(cx - 2f, size.height * 0.14f),
                         size = Size(coreW + 4f, size.height * 0.72f),
                         cornerRadius = CornerRadius(2.5f)
@@ -1488,24 +1404,53 @@ private fun TrimRightHandle(
                     )
                 }
             }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = {
-                        accumulatedPx = 0f
-                        currentOnGestureStart()
-                    },
-                    onDragEnd = { accumulatedPx = 0f },
-                    onDragCancel = { accumulatedPx = 0f }
-                ) { change, dragAmount ->
-                    change.consume()
-                    accumulatedPx += dragAmount.x
-                    if (abs(accumulatedPx) >= pxPer100Ms) {
-                        val steps = (accumulatedPx / pxPer100Ms).toInt()
-                        accumulatedPx -= steps * pxPer100Ms
-                        currentOnDragDeltaMs(steps * 100L)
-                    }
+    )
+}
+
+@Composable
+private fun KnurledTrimHandle() {
+    MetallicTrimHandle(
+        width = 16.dp,
+        coreWidth = 4.dp,
+        highlightCenterHex = 0xFF8C8680,
+        coreGlowAlpha = 0.45f
+    )
+}
+
+@Composable
+private fun TrimRightHandle(
+    onGestureStart: () -> Unit = {},
+    onDragDeltaMs: (Long) -> Unit
+) {
+    val density = LocalDensity.current
+    var accumulatedPx by remember { mutableFloatStateOf(0f) }
+    val pxPer100Ms = remember(density) { with(density) { 10.dp.toPx() } }
+    val currentOnGestureStart by rememberUpdatedState(onGestureStart)
+    val currentOnDragDeltaMs by rememberUpdatedState(onDragDeltaMs)
+
+    MetallicTrimHandle(
+        width = 18.dp,
+        coreWidth = 4.5.dp,
+        highlightCenterHex = 0xFF918B85,
+        coreGlowAlpha = 0.5f,
+        modifier = Modifier.pointerInput(Unit) {
+            detectDragGestures(
+                onDragStart = {
+                    accumulatedPx = 0f
+                    currentOnGestureStart()
+                },
+                onDragEnd = { accumulatedPx = 0f },
+                onDragCancel = { accumulatedPx = 0f }
+            ) { change, dragAmount ->
+                change.consume()
+                accumulatedPx += dragAmount.x
+                if (abs(accumulatedPx) >= pxPer100Ms) {
+                    val steps = (accumulatedPx / pxPer100Ms).toInt()
+                    accumulatedPx -= steps * pxPer100Ms
+                    currentOnDragDeltaMs(steps * 100L)
                 }
             }
+        }
     )
 }
 
@@ -1640,13 +1585,14 @@ private fun SlipWindowSlider(
 @Composable
 private fun AmberWaveformWindow(
     totalDurationMs: Long,
-    playheadMs: Long,
+    playheadMsProvider: () -> Long,
     beatTimestampsMs: List<Long>,
     energyBuckets: FloatArray,
     onScrub: (Long) -> Unit
 ) {
     val density = LocalDensity.current
     val currentOnScrub by rememberUpdatedState(onScrub)
+    val currentPlayheadProvider by rememberUpdatedState(playheadMsProvider)
 
     // Pre-allocazione di tutti i Brush/Stroke/Path fuori dal Canvas (zero allocazioni)
     val amberGlassBrush = remember {
@@ -1806,7 +1752,8 @@ private fun AmberWaveformWindow(
                     }
 
                     // Playhead verticale arancione con puntale pentagonale superiore
-                    val playFrac = if (totalDurationMs > 0L) (playheadMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f) else 0.5f
+                    val curPlayheadMs = currentPlayheadProvider()
+                    val playFrac = if (totalDurationMs > 0L) (curPlayheadMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f) else 0.5f
                     val px = playFrac * w
                     drawLine(
                         color = playheadColor.copy(alpha = 0.42f),
@@ -1890,9 +1837,7 @@ private fun AmberWaveformWindow(
                         )
                     }
                 }
-                Canvas(modifier = Modifier.size(15.dp)) {
-                    draw3DScrew(Offset(size.width / 2f, size.height / 2f), 6.5.dp.toPx(), 35f)
-                }
+                HardwareScrewIcon(slotAngleDeg = 35f, modifier = Modifier.size(15.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically

@@ -1,5 +1,6 @@
 package com.example.crossreel.desktop
 
+import com.example.crossreel.GitHubLatestRelease
 import com.example.crossreel.GitHubReleaseAsset
 import com.example.crossreel.ReleaseUpdaterCore
 import com.example.crossreel.TargetPlatform
@@ -32,86 +33,58 @@ object DesktopAppUpdater {
 
     suspend fun checkForUpdate(): DesktopUpdateInfo? = withContext(Dispatchers.IO) {
         val platform = ReleaseUpdaterCore.detectDesktopPlatform()
-        val userAgent = userAgentFor(platform)
-
-        val updatesDir = DesktopPaths.getUpdatesDir()
-        ReleaseUpdaterCore.cleanupOldUpdates(
-            updatesDir = updatesDir,
-            currentVersion = DesktopBuildConfig.VERSION_NAME,
-            extensions = platform.primaryExtensions
-        )
-
         try {
-            var tagName = ""
-            var notes = ""
-            var assets = emptyList<GitHubReleaseAsset>()
-
-            val rawJson = ReleaseUpdaterCore.fetchLatestReleaseJsonText(userAgent)
-            if (rawJson != null) {
-                val releaseJson = JSONObject(rawJson)
-                tagName = releaseJson.optString("tag_name", "").trim()
-                notes = releaseJson.optString("body", "").trim()
-                val assetsJson = releaseJson.optJSONArray("assets")
-                if (assetsJson != null) {
-                    assets = buildList {
-                        for (i in 0 until assetsJson.length()) {
-                            val obj = assetsJson.optJSONObject(i) ?: continue
-                            add(
-                                GitHubReleaseAsset(
-                                    name = obj.optString("name", ""),
-                                    downloadUrl = obj.optString("browser_download_url", ""),
-                                    sizeBytes = obj.optLong("size", 0L)
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (tagName.isEmpty()) {
-                tagName = ReleaseUpdaterCore.fetchLatestTagViaWebRedirect(userAgent) ?: return@withContext null
-            }
-
-            val normalizedLatest = ReleaseUpdaterCore.normalizeVersion(tagName)
-            val normalizedCurrent = ReleaseUpdaterCore.normalizeVersion(DesktopBuildConfig.VERSION_NAME)
-
-            if (!ReleaseUpdaterCore.isNewerVersion(normalizedLatest, normalizedCurrent)) {
-                return@withContext null
-            }
-
-            if (assets.isEmpty()) {
-                assets = ReleaseUpdaterCore.buildFallbackAssets(normalizedLatest)
-            }
-
-            val selectedAsset = ReleaseUpdaterCore.selectAssetForPlatform(
-                assets = assets,
+            val resolved = ReleaseUpdaterCore.checkLatestReleaseForPlatform(
                 platform = platform,
-                normalizedVersion = normalizedLatest
+                currentVersion = DesktopBuildConfig.VERSION_NAME,
+                updatesDir = DesktopPaths.getUpdatesDir(),
+                minValidBytes = MIN_VALID_INSTALLER_BYTES,
+                userAgent = userAgentFor(platform),
+                parseReleaseJson = ::parseReleaseJson
             ) ?: return@withContext null
 
-            val finalFileName = ReleaseUpdaterCore.buildVersionedLocalFileName(
-                assetName = selectedAsset.name,
-                normalizedVersion = normalizedLatest,
-                platform = platform
-            )
-
-            updatesDir.mkdirs()
-            val targetInstaller = File(updatesDir, finalFileName)
-            val alreadyReady = targetInstaller.exists() && targetInstaller.length() >= MIN_VALID_INSTALLER_BYTES
-
-            return@withContext DesktopUpdateInfo(
-                versionName = normalizedLatest,
-                installerFileName = finalFileName,
-                installerFile = targetInstaller,
-                downloadUrl = selectedAsset.downloadUrl,
-                expectedBytes = selectedAsset.sizeBytes,
-                releaseNotes = notes,
+            DesktopUpdateInfo(
+                versionName = resolved.versionName,
+                installerFileName = resolved.localFileName,
+                installerFile = resolved.targetFile,
+                downloadUrl = resolved.downloadUrl,
+                expectedBytes = resolved.expectedBytes,
+                releaseNotes = resolved.releaseNotes,
                 platform = platform,
-                isReady = alreadyReady
+                isReady = resolved.isReady
             )
         } catch (_: Exception) {
-            return@withContext null
+            null
         }
+    }
+
+    private fun parseReleaseJson(rawJson: String): GitHubLatestRelease? {
+        val releaseJson = JSONObject(rawJson)
+        val tagName = releaseJson.optString("tag_name", "").trim()
+        val notes = releaseJson.optString("body", "").trim()
+        val assetsJson = releaseJson.optJSONArray("assets")
+        val assets = if (assetsJson != null) {
+            buildList {
+                for (i in 0 until assetsJson.length()) {
+                    val obj = assetsJson.optJSONObject(i) ?: continue
+                    add(
+                        GitHubReleaseAsset(
+                            name = obj.optString("name", ""),
+                            downloadUrl = obj.optString("browser_download_url", ""),
+                            sizeBytes = obj.optLong("size", 0L)
+                        )
+                    )
+                }
+            }
+        } else {
+            emptyList()
+        }
+        return GitHubLatestRelease(
+            tagName = tagName,
+            normalizedVersion = ReleaseUpdaterCore.normalizeVersion(tagName),
+            releaseNotes = notes,
+            assets = assets
+        )
     }
 
     suspend fun downloadUpdate(
@@ -131,13 +104,6 @@ object DesktopAppUpdater {
             expectedTotalBytes = update.expectedBytes,
             onProgress = onProgress
         )
-    }
-
-    suspend fun checkAndDownloadUpdate(): DesktopUpdateInfo? {
-        val candidate = checkForUpdate() ?: return null
-        if (candidate.isReady) return candidate
-        val ok = downloadUpdate(candidate) { _, _ -> }
-        return if (ok) candidate.copy(isReady = true) else null
     }
 
     fun launchInstaller(update: DesktopUpdateInfo): Boolean {
