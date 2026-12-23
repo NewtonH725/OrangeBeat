@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -77,6 +78,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -1077,7 +1079,233 @@ private fun LiveMonitorTimecodeBar(
 }
 
 /**
- * Card Hardware SLIP FINESTRA & TIMELINE • BEAT-SNAP (fedele alla Slide 02 / Img 4).
+ * Chassis dedicato gunmetal anodizzato opaco con 4 viti Phillips (+) svasate agli angoli
+ * fedele al rendering di riferimento SLIP FINESTRA.
+ */
+@Composable
+private fun SlipTimelineChassis(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 20.dp,
+    content: @Composable BoxWithConstraintsScope.() -> Unit
+) {
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    Box(
+        modifier = modifier
+            .shadow(12.dp, shape)
+            .clip(shape)
+            .drawWithCache {
+                val rPx = cornerRadius.toPx()
+                val cr = CornerRadius(rPx, rPx)
+                val baseGrad = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF2A2928),
+                        Color(0xFF21201F),
+                        Color(0xFF1A1918)
+                    )
+                )
+                val bevelGrad = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.04f),
+                        Color.Black.copy(alpha = 0.70f)
+                    )
+                )
+                val outerRimColor = Color(0xFF080808)
+                val insetPx = 1.4.dp.toPx()
+                val bevelStroke = Stroke(width = 1.3.dp.toPx())
+                val outerStroke = Stroke(width = 1.5.dp.toPx())
+
+                val screwInset = 15.dp.toPx()
+                val socketR = 6.2.dp.toPx()
+                val headR = 4.8.dp.toPx()
+                val crossStrokeW = 1.4.dp.toPx()
+                val socketColor = Color(0xFF0B0B0B)
+                val socketRimColor = Color.White.copy(alpha = 0.14f)
+                val slotColor = Color(0xFF050505)
+
+                val centers = arrayOf(
+                    Offset(screwInset, screwInset),
+                    Offset(size.width - screwInset, screwInset),
+                    Offset(screwInset, size.height - screwInset),
+                    Offset(size.width - screwInset, size.height - screwInset)
+                )
+                val anglesDeg = floatArrayOf(12f, -8f, -14f, 10f)
+                val headBrushes = Array(4) { i ->
+                    val c = centers[i]
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFF323130), Color(0xFF1F1E1D), Color(0xFF151414)),
+                        center = Offset(c.x - headR * 0.25f, c.y - headR * 0.25f),
+                        radius = headR * 1.4f
+                    )
+                }
+
+                onDrawBehind {
+                    drawRoundRect(brush = baseGrad, cornerRadius = cr)
+                    drawRoundRect(
+                        brush = bevelGrad,
+                        topLeft = Offset(insetPx, insetPx),
+                        size = Size(size.width - insetPx * 2f, size.height - insetPx * 2f),
+                        cornerRadius = CornerRadius((rPx - insetPx).coerceAtLeast(2f)),
+                        style = bevelStroke
+                    )
+                    drawRoundRect(color = outerRimColor, cornerRadius = cr, style = outerStroke)
+
+                    // 4 viti Phillips (+) svasate agli angoli (zero allocazioni)
+                    val armLen = headR * 0.68f
+                    for (i in 0..3) {
+                        val c = centers[i]
+                        drawCircle(color = socketColor, radius = socketR, center = c)
+                        drawArc(
+                            color = socketRimColor,
+                            startAngle = 15f,
+                            sweepAngle = 140f,
+                            useCenter = false,
+                            topLeft = Offset(c.x - socketR, c.y - socketR),
+                            size = Size(socketR * 2f, socketR * 2f),
+                            style = bevelStroke
+                        )
+                        drawCircle(brush = headBrushes[i], radius = headR, center = c)
+                        val rad1 = Math.toRadians(anglesDeg[i].toDouble())
+                        val rad2 = Math.toRadians((anglesDeg[i] + 90f).toDouble())
+                        val dx1 = (cos(rad1) * armLen).toFloat()
+                        val dy1 = (sin(rad1) * armLen).toFloat()
+                        val dx2 = (cos(rad2) * armLen).toFloat()
+                        val dy2 = (sin(rad2) * armLen).toFloat()
+                        drawLine(slotColor, Offset(c.x - dx1, c.y - dy1), Offset(c.x + dx1, c.y + dy1), crossStrokeW, StrokeCap.Round)
+                        drawLine(slotColor, Offset(c.x - dx2, c.y - dy2), Offset(c.x + dx2, c.y + dy2), crossStrokeW, StrokeCap.Round)
+                    }
+                }
+            }
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+private fun SlipHeaderArrow(
+    isLeft: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val glowColor = remember(enabled) { FlameOrange.copy(alpha = if (enabled) 0.42f else 0.10f) }
+    val fillColor = remember(enabled) { if (enabled) FlameOrange else FlameOrange.copy(alpha = 0.28f) }
+    val triPath = remember { Path() }
+
+    Box(
+        modifier = Modifier
+            .size(16.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(10.dp)) {
+            val w = size.width
+            val h = size.height
+            drawCircle(color = glowColor, radius = w * 0.72f, center = Offset(w * 0.5f, h * 0.5f))
+            triPath.reset()
+            if (isLeft) {
+                triPath.moveTo(w * 0.12f, h * 0.5f)
+                triPath.lineTo(w * 0.88f, h * 0.10f)
+                triPath.lineTo(w * 0.88f, h * 0.90f)
+            } else {
+                triPath.moveTo(w * 0.88f, h * 0.5f)
+                triPath.lineTo(w * 0.12f, h * 0.10f)
+                triPath.lineTo(w * 0.12f, h * 0.90f)
+            }
+            triPath.close()
+            drawPath(triPath, fillColor)
+        }
+    }
+}
+
+@Composable
+private fun MagnetBeatSnapGem(
+    isOn: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isOnState = rememberUpdatedState(isOn)
+    val bezelOuterColor = remember { Color(0xFF121110) }
+    val bezelRimColor = remember { Color(0xFF3D3A37) }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Spacer(
+            modifier = Modifier
+                .size(28.dp)
+                .drawWithCache {
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    val rimR = size.minDimension * 0.34f
+                    val lensR = size.minDimension * 0.28f
+                    val glowR = size.minDimension * 0.62f
+                    val rimStroke = Stroke(width = 1.dp.toPx())
+                    val glowBrush = Brush.radialGradient(
+                        colors = listOf(
+                            FlameOrange.copy(alpha = 0.72f),
+                            FlameOrange.copy(alpha = 0.26f),
+                            Color.Transparent
+                        ),
+                        center = c,
+                        radius = glowR
+                    )
+                    val litGlassBrush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFFF3C4),
+                            Color(0xFFFF9429),
+                            FlameOrange,
+                            Color(0xFF992B00)
+                        ),
+                        center = Offset(c.x - lensR * 0.24f, c.y - lensR * 0.24f),
+                        radius = lensR * 1.25f
+                    )
+                    val offGlassBrush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF38332F), Color(0xFF1D1B19), Color(0xFF0E0D0C)),
+                        center = Offset(c.x - lensR * 0.24f, c.y - lensR * 0.24f),
+                        radius = lensR * 1.2f
+                    )
+                    val offSpecular = Color.White.copy(alpha = 0.22f)
+                    val specCenter = Offset(c.x - lensR * 0.30f, c.y - lensR * 0.30f)
+
+                    onDrawBehind {
+                        val lit = isOnState.value
+                        if (lit) {
+                            drawCircle(brush = glowBrush, radius = glowR, center = c)
+                        }
+                        drawCircle(color = bezelOuterColor, radius = rimR, center = c)
+                        drawCircle(color = bezelRimColor, radius = rimR, center = c, style = rimStroke)
+                        if (lit) {
+                            drawCircle(brush = litGlassBrush, radius = lensR, center = c)
+                        } else {
+                            drawCircle(brush = offGlassBrush, radius = lensR, center = c)
+                            drawCircle(color = offSpecular, radius = lensR * 0.25f, center = specCenter)
+                        }
+                    }
+                }
+        )
+        Text(
+            text = "MAGNET •\nBEAT-SNAP\n${if (isOn) "ON" else "OFF"}",
+            fontSize = 8.5.sp,
+            lineHeight = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp,
+            textAlign = TextAlign.Center,
+            color = if (isOn) Color(0xFFDCD7D0) else TextMuted
+        )
+    }
+}
+
+/**
+ * Card Hardware SLIP FINESTRA & TIMELINE • BEAT-SNAP (fedele 1:1 al rendering di riferimento).
  */
 @Composable
 private fun StudioTimelineCard(
@@ -1102,6 +1330,7 @@ private fun StudioTimelineCard(
     val thumbOverlayBrush = remember {
         Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
     }
+    val unselectedVeilColor = remember { Color.Black.copy(alpha = 0.22f) }
 
     LaunchedEffect(selectedClipIndex) {
         if (selectedClipIndex in positions.indices) {
@@ -1109,313 +1338,409 @@ private fun StudioTimelineCard(
         }
     }
 
-    AnalogRackPanel(
-        cornerRadius = 24.dp,
-        showScrews = true,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp)
-    ) {
-        // Testata centrata: ◀ SLIP FINESTRA ▶ + sottotitolo uppercase (Img 4)
+    SlipTimelineChassis(cornerRadius = 20.dp) {
+        val narrow = maxWidth < 360.dp
+        val startPad = if (narrow) 18.dp else 24.dp
+        val endPad = if (narrow) 8.dp else 12.dp
+        val magnetColWidth = if (narrow) 60.dp else 70.dp
+        val magnetGap = if (narrow) 6.dp else 10.dp
+        val rightMarginForMainCol = magnetColWidth + magnetGap
+        val actionGap = if (maxWidth < 365.dp) 5.dp else 8.dp
+        val actionFontSize = when {
+            maxWidth < 350.dp -> 7.2.sp
+            maxWidth < 385.dp -> 7.8.sp
+            else -> 8.8.sp
+        }
+        val actionIconSize = if (maxWidth < 365.dp) 6.5.dp else 7.5.dp
+
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = startPad, end = endPad, top = 16.dp, bottom = 18.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // 1. Testata centrata sulla colonna principale: ◀ SLIP FINESTRA ▶ + sottotitolo uppercase
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = rightMarginForMainCol),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SlipHeaderArrow(
+                        isLeft = true,
+                        enabled = activeClip != null,
+                        onClick = {
+                            activeClip?.let { onSlipClip(it.startTimeMs - 100L, true) }
+                        }
+                    )
+                    Text(
+                        text = "SLIP FINESTRA",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp,
+                        color = Color(0xFFF2EEE9)
+                    )
+                    SlipHeaderArrow(
+                        isLeft = false,
+                        enabled = activeClip != null,
+                        onClick = {
+                            activeClip?.let { onSlipClip(it.startTimeMs + 100L, true) }
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "◀",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    color = FlameOrange
-                )
-                Text(
-                    text = "SLIP FINESTRA",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.sp
-                    ),
-                    color = TextPrimary
-                )
-                Text(
-                    text = "▶",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    color = FlameOrange
+                    text = "TRASLAZIONE CONTENUTO INTERNO • SLIP TIMELINE",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.6.sp,
+                    color = Color(0xFF8E8B87),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = if (activeClip != null) {
-                    String.format(
-                        Locale.US,
-                        "TRASLAZIONE CONTENUTO INTERNO • %.1fs–%.1fs / %.1fs",
-                        activeClip.startTimeMs / 1000f,
-                        activeClip.endTimeMs / 1000f,
-                        sourceDurationMs / 1000f
-                    )
-                } else {
-                    "TRASLAZIONE CONTENUTO INTERNO • SLIP TIMELINE"
-                },
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.7.sp
-                ),
-                color = TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-        // Singolo canale SLIP incassato con frecce interne arancioni e cap acciaio spazzolato
-        if (activeClip != null) {
-            val slipFrac = StudioTimelineCore.slipFraction(activeClip, sourceDurationMs)
+            // 2. Canale SLIP incassato con indicatori a 5 barre + cap acciaio spazzolato
+            val slipFrac = if (activeClip != null) {
+                StudioTimelineCore.slipFraction(activeClip, sourceDurationMs)
+            } else 0.5f
+            val slipEnabled = activeClip != null &&
+                sourceDurationMs > (activeClip.endTimeMs - activeClip.startTimeMs + 50L)
+
             SlipWindowSlider(
                 fraction = slipFrac,
-                enabled = sourceDurationMs > (activeClip.endTimeMs - activeClip.startTimeMs + 50L),
+                enabled = slipEnabled,
                 onGestureStart = onGestureStart,
                 onFractionChange = { newFrac ->
+                    val clip = activeClip ?: return@SlipWindowSlider
                     val newStart = StudioTimelineCore.startTimeFromSlipFraction(
-                        clip = activeClip,
+                        clip = clip,
                         sourceVideoDurationMs = sourceDurationMs,
                         fraction = newFrac
                     )
                     onSlipClip(newStart, false)
                 },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
-        // Riga principale: Vano Pellicola incassato a sinistra + LED gemma MAGNET • BEAT-SNAP a destra
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(96.dp),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(end = rightMarginForMainCol)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 3. Riga principale: Vano Pellicola incassato + Maniglioni 3D a sinistra, Gemma LED MAGNET a destra
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                RecessedHardwareWell(
-                    cornerRadius = 12.dp,
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(76.dp)
+                        .weight(1f)
+                        .height(108.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    // Scala graduata inferiore del vano pellicola
-                    Canvas(
+                    // Cavità pellicola incassata (86.dp) con guida superiore e righello inferiore a 36 tacche
+                    Spacer(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(10.dp)
-                            .align(Alignment.BottomCenter)
-                    ) {
-                        val ticks = 36
-                        for (i in 1 until ticks) {
-                            val x = (i.toFloat() / ticks) * size.width
-                            drawLine(
-                                color = if (i % 6 == 0) FlameOrange.copy(alpha = 0.5f) else Color(0xFF3A3633),
-                                start = Offset(x, size.height - if (i % 6 == 0) 6f else 3f),
-                                end = Offset(x, size.height),
-                                strokeWidth = 1.2f
-                            )
-                        }
-                    }
-                }
+                            .height(86.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .drawWithCache {
+                                val cr = CornerRadius(12.dp.toPx())
+                                val cavityColor = Color(0xFF0D0C0B)
+                                val topRailH = 7.dp.toPx()
+                                val topRailColor = Color(0xFF1A1918)
+                                val topRailEdge = Color(0xFF2C2A28)
+                                val topShadowGrad = Brush.verticalGradient(
+                                    colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent),
+                                    startY = topRailH,
+                                    endY = topRailH + 6.dp.toPx()
+                                )
+                                val bottomRulerH = 14.dp.toPx()
+                                val bottomRulerTop = size.height - bottomRulerH
+                                val bottomRulerBg = Color(0xFF121110)
+                                val bottomGrooveColor = Color(0xFF070707)
+                                val minorTickColor = Color(0xFF3E3C39)
+                                val majorTickColor = FlameOrange.copy(alpha = 0.62f)
+                                val centerTickColor = FlameOrange.copy(alpha = 0.95f)
+                                val lipBrush = Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF050505), Color.White.copy(alpha = 0.16f))
+                                )
+                                val lipStroke = Stroke(width = 1.1.dp.toPx())
 
-                LazyRow(
-                    state = listState,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(positions) { index, pos ->
-                        val isSelected = index == selectedClipIndex
-                        val clip = pos.clip
-                        val uri = videoUris.getOrNull(clip.videoIndex)
-                        val midSourceMs = (clip.startTimeMs + clip.endTimeMs) / 2L
-                        val thumb = rememberClipThumbnail(uri = uri, timeMs = midSourceMs)
-                        val widthDp = ((pos.timelineDurationMs / 1000f) * 74f).coerceIn(68f, 150f).dp
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isSelected) {
-                                KnurledTrimHandle()
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .width(widthDp)
-                                    .height(64.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(SurfaceContainer)
-                                    .border(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) FlameOrange else OutlineVariantColor,
-                                        shape = RoundedCornerShape(6.dp)
+                                onDrawBehind {
+                                    drawRoundRect(color = cavityColor, cornerRadius = cr)
+                                    // Top inner rail
+                                    drawRect(color = topRailColor, size = Size(size.width, topRailH))
+                                    drawLine(topRailEdge, Offset(0f, topRailH), Offset(size.width, topRailH), 1f)
+                                    drawRect(
+                                        brush = topShadowGrad,
+                                        topLeft = Offset(0f, topRailH),
+                                        size = Size(size.width, 6.dp.toPx())
                                     )
-                                    .clickable { onSelectClip(index) }
-                            ) {
-                                if (thumb != null) {
-                                    Image(
-                                        bitmap = thumb,
-                                        contentDescription = "Clip ${index + 1}",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
+                                    // Bottom ruler strip + 36 ticks
+                                    drawRect(
+                                        color = bottomRulerBg,
+                                        topLeft = Offset(0f, bottomRulerTop),
+                                        size = Size(size.width, bottomRulerH)
                                     )
+                                    drawLine(
+                                        color = bottomGrooveColor,
+                                        start = Offset(0f, bottomRulerTop),
+                                        end = Offset(size.width, bottomRulerTop),
+                                        strokeWidth = 1f
+                                    )
+                                    val ticks = 36
+                                    val majorLen = 7.dp.toPx()
+                                    val minorLen = 4.dp.toPx()
+                                    for (i in 1 until ticks) {
+                                        val x = (i.toFloat() / ticks) * size.width
+                                        val isMajor = i % 6 == 0
+                                        val col = when {
+                                            i == 18 -> centerTickColor
+                                            isMajor -> majorTickColor
+                                            else -> minorTickColor
+                                        }
+                                        val tLen = if (isMajor) majorLen else minorLen
+                                        drawLine(
+                                            color = col,
+                                            start = Offset(x, bottomRulerTop + 2f),
+                                            end = Offset(x, bottomRulerTop + 2f + tLen),
+                                            strokeWidth = if (isMajor) 1.5f else 1.1f
+                                        )
+                                    }
+                                    drawRoundRect(brush = lipBrush, cornerRadius = cr, style = lipStroke)
                                 }
+                            }
+                    )
+
+                    LazyRow(
+                        state = listState,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(positions) { index, pos ->
+                            val isSelected = index == selectedClipIndex
+                            val clip = pos.clip
+                            val uri = videoUris.getOrNull(clip.videoIndex)
+                            val midSourceMs = (clip.startTimeMs + clip.endTimeMs) / 2L
+                            val thumb = rememberClipThumbnail(uri = uri, timeMs = midSourceMs)
+                            val widthDp = ((pos.timelineDurationMs / 1000f) * 74f).coerceIn(68f, 150f).dp
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isSelected) {
+                                    KnurledTrimHandle()
+                                }
+
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(thumbOverlayBrush)
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "CLIP %02d", index + 1),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Black
-                                    ),
-                                    color = Color.White,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "%.1fs", pos.timelineDurationMs / 1000f),
-                                    style = TabularNumberStyle.copy(fontSize = 9.sp, color = Color(0xFFD5CFC8)),
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(horizontal = 5.dp, vertical = 3.dp)
-                                )
-                            }
-
-                            if (isSelected) {
-                                TrimRightHandle(
-                                    onGestureStart = onGestureStart,
-                                    onDragDeltaMs = { deltaMs ->
-                                        onTrimClipEnd(pos.timelineDurationMs + deltaMs)
+                                        .offset(y = (-3.5).dp)
+                                        .width(widthDp)
+                                        .height(61.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(SurfaceContainer)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isSelected) Color(0xFF383532) else Color(0xFF1F1E1D),
+                                            shape = RoundedCornerShape(5.dp)
+                                        )
+                                        .clickable { onSelectClip(index) }
+                                ) {
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb,
+                                            contentDescription = "Clip ${index + 1}",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
                                     }
-                                )
+                                    if (!isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(unselectedVeilColor)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(thumbOverlayBrush)
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "CLIP %02d", index + 1),
+                                        fontSize = if (isSelected) 10.sp else 9.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                                        color = if (isSelected) Color(0xFFF3EFEA) else Color(0xFFBDB8B2),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                }
+
+                                if (isSelected) {
+                                    TrimRightHandle(
+                                        onGestureStart = onGestureStart,
+                                        onDragDeltaMs = { deltaMs ->
+                                            onTrimClipEnd(pos.timelineDurationMs + deltaMs)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Gemma LED MAGNET • BEAT-SNAP direttamente sul pannello metallico destro (Img 4)
-            Column(
-                modifier = Modifier
-                    .width(74.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onToggleBeatSnap
-                    )
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                HardwareGlowLed(isOn = beatSnapEnabled, size = 22.dp)
-                Text(
-                    text = "MAGNET •\nBEAT-SNAP\n${if (beatSnapEnabled) "ON" else "OFF"}",
-                    fontSize = 8.5.sp,
-                    lineHeight = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    color = if (beatSnapEnabled) Color(0xFFE7E2DC) else TextMuted
+                Spacer(modifier = Modifier.width(magnetGap))
+
+                MagnetBeatSnapGem(
+                    isOn = beatSnapEnabled,
+                    onClick = onToggleBeatSnap,
+                    modifier = Modifier.width(magnetColWidth)
                 )
             }
-        }
 
-        // Controlli rapidi ordine / aggiungi / rimuovi clip (4 tasti fisici uguali)
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            MiniRackAction(
-                text = "◀ SPOSTA",
-                enabled = selectedClipIndex > 0,
-                modifier = Modifier.weight(1f),
-                onClick = onMoveLeft
-            )
-            MiniRackAction(
-                text = "SPOSTA ▶",
-                enabled = selectedClipIndex < positions.lastIndex,
-                modifier = Modifier.weight(1f),
-                onClick = onMoveRight
-            )
-            MiniRackAction(
-                text = "+ AGGIUNGI",
-                enabled = true,
-                modifier = Modifier.weight(1f),
-                onClick = onAddClip
-            )
-            MiniRackAction(
-                text = "✕ RIMUOVI",
-                enabled = positions.size > 1,
-                modifier = Modifier.weight(1f),
-                onClick = onDeleteClip
-            )
+            // 4. Controlli rapidi ordine / aggiungi / rimuovi clip (4 tasti smussati allineati)
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = rightMarginForMainCol),
+                horizontalArrangement = Arrangement.spacedBy(actionGap)
+            ) {
+                MiniRackAction(
+                    icon = MiniRackIcon.MOVE_LEFT,
+                    label = "SPOSTA",
+                    iconFirst = true,
+                    fontSize = actionFontSize,
+                    iconSize = actionIconSize,
+                    enabled = selectedClipIndex > 0,
+                    modifier = Modifier.weight(1f),
+                    onClick = onMoveLeft
+                )
+                MiniRackAction(
+                    icon = MiniRackIcon.MOVE_RIGHT,
+                    label = "SPOSTA",
+                    iconFirst = false,
+                    fontSize = actionFontSize,
+                    iconSize = actionIconSize,
+                    enabled = selectedClipIndex < positions.lastIndex,
+                    modifier = Modifier.weight(1f),
+                    onClick = onMoveRight
+                )
+                MiniRackAction(
+                    icon = MiniRackIcon.ADD,
+                    label = "AGGIUNGI",
+                    iconFirst = true,
+                    fontSize = actionFontSize,
+                    iconSize = actionIconSize,
+                    enabled = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = onAddClip
+                )
+                MiniRackAction(
+                    icon = MiniRackIcon.REMOVE,
+                    label = "RIMUOVI",
+                    iconFirst = true,
+                    fontSize = actionFontSize,
+                    iconSize = actionIconSize,
+                    enabled = positions.size > 1,
+                    modifier = Modifier.weight(1f),
+                    onClick = onDeleteClip
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun MetallicTrimHandle(
-    width: Dp,
-    coreWidth: Dp,
-    highlightCenterHex: Long,
-    coreGlowAlpha: Float,
+    width: Dp = 21.dp,
     modifier: Modifier = Modifier
 ) {
-    val steelBrush = remember(highlightCenterHex) {
+    val steelBrush = remember {
         Brush.horizontalGradient(
-            listOf(Color(0xFF474340), Color(highlightCenterHex), Color(0xFF33302D))
+            0.00f to Color(0xFF2B2928),
+            0.22f to Color(0xFF635F5B),
+            0.42f to Color(0xFF8A8580),
+            0.55f to Color(0xFF3A3735),
+            0.78f to Color(0xFF5E5A56),
+            1.00f to Color(0xFF242221)
         )
     }
     Box(
         modifier = modifier
             .width(width)
-            .height(96.dp)
-            .shadow(8.dp, RoundedCornerShape(4.dp))
-            .clip(RoundedCornerShape(4.dp))
+            .height(106.dp)
+            .shadow(10.dp, RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(5.dp))
             .drawWithCache {
-                val cr = CornerRadius(4.dp.toPx())
-                val coreBrush = Brush.verticalGradient(listOf(Color(0xFFFFCA8A), FlameOrange, Color(0xFFD64B00)))
-                val borderStroke = Stroke(width = 1.dp.toPx())
-                val coreW = coreWidth.toPx()
-                val glowColor = FlameOrange.copy(alpha = coreGlowAlpha)
+                val cr = CornerRadius(5.dp.toPx())
+                val capH = size.height * 0.14f
+                val topCapBrush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFF32302E), Color(0xFFC4C0BA), Color(0xFF6D6964), Color(0xFF171615)),
+                    startY = 0f,
+                    endY = capH
+                )
+                val botStart = size.height - capH
+                val botCapBrush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFF171615), Color(0xFF6D6964), Color(0xFFC4C0BA), Color(0xFF32302E)),
+                    startY = botStart,
+                    endY = size.height
+                )
+                val ledSlotW = 6.5.dp.toPx()
+                val ledSlotX = (size.width - ledSlotW) / 2f
+                val ledSlotTop = size.height * 0.18f
+                val ledSlotH = size.height * 0.64f
+                val ledSlotColor = Color(0xFF120802)
+                val ledSlotCr = CornerRadius(3.dp.toPx())
+
+                val coreW = 3.6.dp.toPx()
+                val coreX = (size.width - coreW) / 2f
+                val coreGlowColor = FlameOrange.copy(alpha = 0.55f)
+                val coreBrush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFFB36B), FlameOrange, Color(0xFFFF7A1F), Color(0xFFD94600)),
+                    startY = ledSlotTop,
+                    endY = ledSlotTop + ledSlotH
+                )
                 val borderColor = Color(0xFF0A0908)
-                val topHighlightColor = Color.White.copy(alpha = 0.35f)
+                val borderStroke = Stroke(width = 1.dp.toPx())
+                val topRimColor = Color.White.copy(alpha = 0.36f)
+
                 onDrawBehind {
                     drawRoundRect(brush = steelBrush, cornerRadius = cr)
-                    drawRoundRect(color = borderColor, cornerRadius = cr, style = borderStroke)
-                    drawLine(
-                        color = topHighlightColor,
-                        start = Offset(2f, 2f),
-                        end = Offset(size.width - 2f, 2f),
-                        strokeWidth = 1.5f
-                    )
-                    val cx = (size.width - coreW) / 2f
+                    drawRect(brush = topCapBrush, topLeft = Offset.Zero, size = Size(size.width, capH))
+                    drawRect(brush = botCapBrush, topLeft = Offset(0f, botStart), size = Size(size.width, capH))
                     drawRoundRect(
-                        color = glowColor,
-                        topLeft = Offset(cx - 2f, size.height * 0.14f),
-                        size = Size(coreW + 4f, size.height * 0.72f),
+                        color = ledSlotColor,
+                        topLeft = Offset(ledSlotX, ledSlotTop),
+                        size = Size(ledSlotW, ledSlotH),
+                        cornerRadius = ledSlotCr
+                    )
+                    drawRoundRect(
+                        color = coreGlowColor,
+                        topLeft = Offset(coreX - 1.5f, ledSlotTop + 1.5f),
+                        size = Size(coreW + 3f, ledSlotH - 3f),
                         cornerRadius = CornerRadius(2.5f)
                     )
                     drawRoundRect(
                         brush = coreBrush,
-                        topLeft = Offset(cx, size.height * 0.16f),
-                        size = Size(coreW, size.height * 0.68f),
+                        topLeft = Offset(coreX, ledSlotTop + 2.5f),
+                        size = Size(coreW, ledSlotH - 5f),
                         cornerRadius = CornerRadius(2f)
                     )
+                    drawLine(
+                        color = topRimColor,
+                        start = Offset(3f, 1.5f),
+                        end = Offset(size.width - 3f, 1.5f),
+                        strokeWidth = 1.4f
+                    )
+                    drawRoundRect(color = borderColor, cornerRadius = cr, style = borderStroke)
                 }
             }
     )
@@ -1423,12 +1748,7 @@ private fun MetallicTrimHandle(
 
 @Composable
 private fun KnurledTrimHandle() {
-    MetallicTrimHandle(
-        width = 16.dp,
-        coreWidth = 4.dp,
-        highlightCenterHex = 0xFF8C8680,
-        coreGlowAlpha = 0.45f
-    )
+    MetallicTrimHandle(width = 21.dp)
 }
 
 @Composable
@@ -1443,10 +1763,7 @@ private fun TrimRightHandle(
     val currentOnDragDeltaMs by rememberUpdatedState(onDragDeltaMs)
 
     MetallicTrimHandle(
-        width = 18.dp,
-        coreWidth = 4.5.dp,
-        highlightCenterHex = 0xFF918B85,
-        coreGlowAlpha = 0.5f,
+        width = 21.dp,
         modifier = Modifier.pointerInput(Unit) {
             detectDragGestures(
                 onDragStart = {
@@ -1481,91 +1798,144 @@ private fun SlipWindowSlider(
     val currentOnFractionChange by rememberUpdatedState(onFractionChange)
     val capBrush = remember {
         Brush.horizontalGradient(
-            0.0f to Color(0xFF474340),
-            0.35f to Color(0xFFA09992),
-            0.65f to Color(0xFF7D7771),
-            1.0f to Color(0xFF322F2C)
+            0.00f to Color(0xFF2C2A29),
+            0.18f to Color(0xFF7E7A75),
+            0.34f to Color(0xFFB0ACA6),
+            0.45f to Color(0xFF4E4B48),
+            0.50f to Color(0xFF171615),
+            0.55f to Color(0xFF524F4C),
+            0.72f to Color(0xFFA5A19B),
+            0.88f to Color(0xFF6D6965),
+            1.00f to Color(0xFF262423)
         )
     }
     val arrowPath = remember { Path() }
+    val slotBgBrush = remember {
+        Brush.verticalGradient(listOf(Color(0xFF141312), Color(0xFF1A1918)))
+    }
+    val slotShadowColor = remember { Color.Black.copy(alpha = 0.85f) }
+    val slotLipColor = remember { Color.White.copy(alpha = 0.14f) }
+    val trackSlotColor = remember { Color(0xFF070707) }
+    val trackLipColor = remember { Color.White.copy(alpha = 0.10f) }
 
     BoxWithConstraints(
-        modifier = modifier
-            .height(34.dp)
+        modifier = modifier.height(34.dp)
     ) {
         val widthPx = constraints.maxWidth.toFloat()
-        val thumbW = 34.dp
+        val thumbW = 38.dp
         val thumbPx = with(density) { thumbW.toPx() }
         val usable = (widthPx - thumbPx).coerceAtLeast(1f)
         val offsetPx = (fraction.coerceIn(0f, 1f) * usable)
 
-        RecessedHardwareWell(
-            cornerRadius = 9.dp,
+        // Vaschetta incassata (28.dp) + frecce e 5 barre arancioni + binario centrale nero
+        Spacer(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(26.dp)
+                .height(28.dp)
                 .align(Alignment.Center)
-        ) {
-            // Frecce arancioni interne + 5 barre graduate su ciascuna estremità (Img 4)
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val midY = size.height / 2f
-                val arrowCol = FlameOrange.copy(alpha = if (enabled) 0.92f else 0.25f)
-                // Freccia sinistra
-                arrowPath.reset()
-                arrowPath.moveTo(8f, midY)
-                arrowPath.lineTo(17f, midY - 5f)
-                arrowPath.lineTo(17f, midY + 5f)
-                arrowPath.close()
-                drawPath(arrowPath, arrowCol)
+                .clip(RoundedCornerShape(8.dp))
+                .drawWithCache {
+                    val cr = CornerRadius(8.dp.toPx())
+                    val shadowH = 7.dp.toPx()
+                    val lipStroke = Stroke(width = 1.dp.toPx())
+                    val glowR = 14.dp.toPx()
+                    val arrowLeftGlow = Brush.radialGradient(
+                        colors = listOf(FlameOrange.copy(alpha = if (enabled) 0.42f else 0.08f), Color.Transparent),
+                        center = Offset(13.dp.toPx(), size.height / 2f),
+                        radius = glowR
+                    )
+                    val arrowRightGlow = Brush.radialGradient(
+                        colors = listOf(FlameOrange.copy(alpha = if (enabled) 0.42f else 0.08f), Color.Transparent),
+                        center = Offset(size.width - 13.dp.toPx(), size.height / 2f),
+                        radius = glowR
+                    )
+                    val arrowCol = FlameOrange.copy(alpha = if (enabled) 0.96f else 0.25f)
+                    val barW = 2.dp.toPx()
+                    val trackStroke = 4.5.dp.toPx()
 
-                // Freccia destra
-                arrowPath.reset()
-                arrowPath.moveTo(size.width - 8f, midY)
-                arrowPath.lineTo(size.width - 17f, midY - 5f)
-                arrowPath.lineTo(size.width - 17f, midY + 5f)
-                arrowPath.close()
-                drawPath(arrowPath, arrowCol)
+                    onDrawBehind {
+                        drawRoundRect(brush = slotBgBrush, cornerRadius = cr)
+                        drawRoundRect(color = slotShadowColor, size = Size(size.width, shadowH), cornerRadius = cr)
+                        drawLine(
+                            color = slotLipColor,
+                            start = Offset(6.dp.toPx(), size.height - 0.8f),
+                            end = Offset(size.width - 6.dp.toPx(), size.height - 0.8f),
+                            strokeWidth = 1f
+                        )
+                        drawRoundRect(color = Color(0xFF060606), cornerRadius = cr, style = lipStroke)
 
-                // 5 barre graduate interne
-                for (i in 0..4) {
-                    val lx = 22f + i * 6.5f
-                    val rx = size.width - 22f - i * 6.5f
-                    val barH = (5.5f - i * 0.7f).coerceAtLeast(2.2f)
-                    val alpha = if (enabled) 0.8f - i * 0.12f else 0.18f
-                    drawLine(FlameOrange.copy(alpha = alpha), Offset(lx, midY - barH), Offset(lx, midY + barH), 2f)
-                    drawLine(FlameOrange.copy(alpha = alpha), Offset(rx, midY - barH), Offset(rx, midY + barH), 2f)
+                        val midY = size.height / 2f
+                        drawCircle(brush = arrowLeftGlow, radius = glowR, center = Offset(13.dp.toPx(), midY))
+                        drawCircle(brush = arrowRightGlow, radius = glowR, center = Offset(size.width - 13.dp.toPx(), midY))
+
+                        // Triangolo sinistro
+                        arrowPath.reset()
+                        arrowPath.moveTo(9.dp.toPx(), midY)
+                        arrowPath.lineTo(17.dp.toPx(), midY - 4.8.dp.toPx())
+                        arrowPath.lineTo(17.dp.toPx(), midY + 4.8.dp.toPx())
+                        arrowPath.close()
+                        drawPath(arrowPath, arrowCol)
+
+                        // Triangolo destro
+                        arrowPath.reset()
+                        arrowPath.moveTo(size.width - 9.dp.toPx(), midY)
+                        arrowPath.lineTo(size.width - 17.dp.toPx(), midY - 4.8.dp.toPx())
+                        arrowPath.lineTo(size.width - 17.dp.toPx(), midY + 4.8.dp.toPx())
+                        arrowPath.close()
+                        drawPath(arrowPath, arrowCol)
+
+                        // 5 barre graduate interne decrescenti verso il centro
+                        for (i in 0..4) {
+                            val lx = 22.dp.toPx() + i * 5.2.dp.toPx()
+                            val rx = size.width - 22.dp.toPx() - i * 5.2.dp.toPx()
+                            val barH = (6.5.dp.toPx() - i * 1.0.dp.toPx()).coerceAtLeast(2.5.dp.toPx())
+                            val barAlpha = if (enabled) (0.95f - i * 0.16f).coerceAtLeast(0.28f) else 0.18f
+                            val col = FlameOrange.copy(alpha = barAlpha)
+                            drawLine(col, Offset(lx, midY - barH), Offset(lx, midY + barH), barW, StrokeCap.Round)
+                            drawLine(col, Offset(rx, midY - barH), Offset(rx, midY + barH), barW, StrokeCap.Round)
+                        }
+
+                        // Binario centrale nero fresato
+                        val trackStart = 50.dp.toPx()
+                        val trackEnd = (size.width - 50.dp.toPx()).coerceAtLeast(trackStart + 4f)
+                        drawLine(trackSlotColor, Offset(trackStart, midY), Offset(trackEnd, midY), trackStroke, StrokeCap.Round)
+                        drawLine(
+                            color = trackLipColor,
+                            start = Offset(trackStart + 2f, midY + trackStroke * 0.52f),
+                            end = Offset(trackEnd - 2f, midY + trackStroke * 0.52f),
+                            strokeWidth = 1f
+                        )
+                    }
                 }
-
-                // Binario centrale nero incassato
-                drawLine(
-                    color = Color.Black,
-                    start = Offset(58f, midY),
-                    end = Offset((size.width - 58f).coerceAtLeast(60f), midY),
-                    strokeWidth = 4.5f,
-                    cap = StrokeCap.Round
-                )
-            }
-        }
+        )
 
         // Cap acciaio spazzolato con fessura verticale nera centrale
-        Box(
+        Spacer(
             modifier = Modifier
                 .offset { IntOffset(offsetPx.roundToInt(), 0) }
                 .align(Alignment.CenterStart)
                 .width(thumbW)
-                .height(30.dp)
-                .shadow(7.dp, RoundedCornerShape(5.dp))
-                .background(capBrush, RoundedCornerShape(5.dp))
-                .border(1.dp, Color(0xFF060606), RoundedCornerShape(5.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .height(22.dp)
-                    .background(Color(0xFF0C0B0A))
-            )
-        }
+                .height(32.dp)
+                .shadow(8.dp, RoundedCornerShape(5.dp))
+                .clip(RoundedCornerShape(5.dp))
+                .drawWithCache {
+                    val cr = CornerRadius(5.dp.toPx())
+                    val borderStroke = Stroke(width = 1.dp.toPx())
+                    val topBevel = Color.White.copy(alpha = 0.38f)
+                    val grooveW = 2.4.dp.toPx()
+                    val grooveX = (size.width - grooveW) / 2f
+                    val grooveColor = Color(0xFF080808)
+                    val grooveEdgeColor = Color.White.copy(alpha = 0.14f)
+
+                    onDrawBehind {
+                        drawRoundRect(brush = capBrush, cornerRadius = cr)
+                        drawLine(topBevel, Offset(3f, 1.4f), Offset(size.width - 3f, 1.4f), 1.4f)
+                        drawRect(color = grooveColor, topLeft = Offset(grooveX, 2f), size = Size(grooveW, size.height - 4f))
+                        drawLine(grooveEdgeColor, Offset(grooveX + grooveW + 0.8f, 3f), Offset(grooveX + grooveW + 0.8f, size.height - 3f), 1f)
+                        drawRoundRect(color = Color(0xFF080707), cornerRadius = cr, style = borderStroke)
+                    }
+                }
+        )
 
         if (enabled) {
             Box(
@@ -2387,27 +2757,146 @@ private fun RackTactilePad(
     }
 }
 
+private enum class MiniRackIcon { MOVE_LEFT, MOVE_RIGHT, ADD, REMOVE }
+
 @Composable
 private fun MiniRackAction(
-    text: String,
+    icon: MiniRackIcon,
+    label: String,
+    iconFirst: Boolean,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    iconSize: Dp,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    TactileHardwareButton(
-        modifier = modifier,
-        height = 36.dp,
-        cornerRadius = 10.dp,
-        enabled = enabled,
-        onClick = onClick
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressOffsetY = if (isPressed && enabled) 1.5.dp else 0.dp
+    val contentColor = if (enabled) Color(0xFFE6E1DA) else Color(0xFF6A6662)
+    val iconPath = remember { Path() }
+    val slotColor = remember { Color(0xFF080808) }
+    val skirtColor = remember { Color(0xFF100F0E) }
+    val topBevelColor = remember(enabled, isPressed) {
+        Color.White.copy(alpha = if (!enabled) 0.05f else if (isPressed) 0.06f else 0.17f)
+    }
+    val keyBrush = remember(isPressed, enabled) {
+        if (isPressed && enabled) {
+            Brush.verticalGradient(listOf(Color(0xFF1D1C1B), Color(0xFF262524)))
+        } else {
+            Brush.verticalGradient(listOf(Color(0xFF2F2E2D), Color(0xFF252423), Color(0xFF1D1C1B)))
+        }
+    }
+    val shape = remember { RoundedCornerShape(8.dp) }
+
+    Box(
+        modifier = modifier
+            .height(35.dp)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .drawWithCache {
+                val rPx = 8.dp.toPx()
+                val cr = CornerRadius(rPx, rPx)
+                val padPx = 1.5.dp.toPx()
+                val skirtPx = if (isPressed && enabled) 0.8.dp.toPx() else 2.dp.toPx()
+                val yOff = if (isPressed && enabled) 1.2.dp.toPx() else 0f
+                val capCr = CornerRadius((rPx - padPx).coerceAtLeast(2f))
+                val capW = (size.width - padPx * 2f).coerceAtLeast(2f)
+                val capH = (size.height - padPx * 2f - skirtPx).coerceAtLeast(2f)
+
+                onDrawBehind {
+                    drawRoundRect(color = slotColor, cornerRadius = cr)
+                    drawRoundRect(
+                        color = skirtColor,
+                        topLeft = Offset(padPx, padPx + yOff + 1.5f),
+                        size = Size(capW, (size.height - padPx * 2f - yOff).coerceAtLeast(2f)),
+                        cornerRadius = capCr
+                    )
+                    drawRoundRect(
+                        brush = keyBrush,
+                        topLeft = Offset(padPx, padPx + yOff),
+                        size = Size(capW, capH),
+                        cornerRadius = capCr
+                    )
+                    // Filetto speculare superiore e sinistro
+                    drawLine(
+                        color = topBevelColor,
+                        start = Offset(padPx + 4f, padPx + yOff + 1f),
+                        end = Offset(size.width - padPx - 4f, padPx + yOff + 1f),
+                        strokeWidth = 1.1f
+                    )
+                    drawLine(
+                        color = topBevelColor,
+                        start = Offset(padPx + 1f, padPx + yOff + 4f),
+                        end = Offset(padPx + 1f, padPx + yOff + capH - 4f),
+                        strokeWidth = 0.9f
+                    )
+                }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (enabled) TextPrimary else TextMuted.copy(alpha = 0.35f),
-            maxLines = 1
-        )
+        Row(
+            modifier = Modifier
+                .offset { IntOffset(0, pressOffsetY.roundToPx()) }
+                .padding(horizontal = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            val iconCanvas: @Composable () -> Unit = {
+                Canvas(modifier = Modifier.size(iconSize)) {
+                    val w = size.width
+                    val h = size.height
+                    when (icon) {
+                        MiniRackIcon.MOVE_LEFT -> {
+                            iconPath.reset()
+                            iconPath.moveTo(w * 0.10f, h * 0.50f)
+                            iconPath.lineTo(w * 0.85f, h * 0.10f)
+                            iconPath.lineTo(w * 0.85f, h * 0.90f)
+                            iconPath.close()
+                            drawPath(iconPath, contentColor)
+                        }
+                        MiniRackIcon.MOVE_RIGHT -> {
+                            iconPath.reset()
+                            iconPath.moveTo(w * 0.90f, h * 0.50f)
+                            iconPath.lineTo(w * 0.15f, h * 0.10f)
+                            iconPath.lineTo(w * 0.15f, h * 0.90f)
+                            iconPath.close()
+                            drawPath(iconPath, contentColor)
+                        }
+                        MiniRackIcon.ADD -> {
+                            val sw = (w * 0.18f).coerceAtLeast(1.3f)
+                            drawLine(contentColor, Offset(w * 0.5f, h * 0.08f), Offset(w * 0.5f, h * 0.92f), sw, StrokeCap.Round)
+                            drawLine(contentColor, Offset(w * 0.08f, h * 0.5f), Offset(w * 0.92f, h * 0.5f), sw, StrokeCap.Round)
+                        }
+                        MiniRackIcon.REMOVE -> {
+                            val sw = (w * 0.18f).coerceAtLeast(1.3f)
+                            drawLine(contentColor, Offset(w * 0.14f, h * 0.14f), Offset(w * 0.86f, h * 0.86f), sw, StrokeCap.Round)
+                            drawLine(contentColor, Offset(w * 0.86f, h * 0.14f), Offset(w * 0.14f, h * 0.86f), sw, StrokeCap.Round)
+                        }
+                    }
+                }
+            }
+
+            if (iconFirst) iconCanvas()
+            Text(
+                text = label,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.2.sp,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (!iconFirst) iconCanvas()
+        }
     }
 }
 
