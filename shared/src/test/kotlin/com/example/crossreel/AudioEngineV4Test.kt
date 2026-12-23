@@ -151,4 +151,50 @@ class AudioEngineV4Test {
             firstCutTimelineMs <= 1100L
         )
     }
+
+    @Test
+    fun onsetAnalyzer_populatesHighResWaveformEnvelopeAndDropTimestamp() {
+        val sampleRate = 44100
+        val totalSec = 20
+        val totalSamples = sampleRate * totalSec
+        val beatIntervalSamples = (sampleRate * 60.0 / 140.0).toInt()
+
+        val pcm = ByteArray(totalSamples * 2)
+        for (i in 0 until totalSamples) {
+            val sec = i / sampleRate
+            val t = i.toDouble() / sampleRate
+            // Primi 6 secondi leggeri (buildup), da 6s in poi drop ad alta energia
+            val ampScale = if (sec < 6) 0.22 else 1.0
+            var sample = ampScale * 4500.0 * sin(2.0 * PI * 95.0 * t)
+            val posInBeat = i % beatIntervalSamples
+            if (posInBeat < 1400) {
+                val env = 1.0 - (posInBeat / 1400.0)
+                sample += ampScale * 14500.0 * env * sin(2.0 * PI * 2200.0 * t)
+            }
+            val clamped = sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            pcm[i * 2] = (clamped and 0xFF).toByte()
+            pcm[i * 2 + 1] = ((clamped ushr 8) and 0xFF).toByte()
+        }
+
+        val acc = OnsetAudioAnalyzerCore.FeatureAccumulator(sampleRate = sampleRate, channelCount = 1)
+        acc.feedPcmChunk(pcm)
+        val plan = OnsetAudioAnalyzerCore.buildOptimalSlicePlan(
+            accumulator = acc,
+            targetDurationMs = 15_000L,
+            nominalBpm = 140
+        )
+
+        assertTrue(
+            "waveformEnvelope deve avere risoluzione 25ms (~600 frame per 15s), trovato ${plan.waveformEnvelope.size}",
+            plan.waveformEnvelope.size >= 580
+        )
+        assertTrue(
+            "dropTimestampsMs non deve essere vuoto",
+            plan.dropTimestampsMs.isNotEmpty()
+        )
+        assertTrue(
+            "Ogni dropTimestampMs deve stare dentro 0..15000ms",
+            plan.dropTimestampsMs.all { it in 0L..15_000L }
+        )
+    }
 }

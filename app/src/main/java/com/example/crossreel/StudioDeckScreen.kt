@@ -13,6 +13,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -47,6 +52,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -297,12 +303,6 @@ fun StudioDeckContent(
                 }
             ) {
                 Text(
-                    text = "⚡",
-                    fontSize = 14.sp,
-                    color = FlameOrange
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
                     text = if (clips.isEmpty()) {
                         "ANTEPRIMA AI (${selectedDurationSec}s)"
                     } else {
@@ -504,6 +504,10 @@ fun StudioDeckContent(
         playheadMsProvider = { playheadMs },
         beatTimestampsMs = audioSession?.slicePlan?.beatTimestampsMs ?: emptyList(),
         energyBuckets = audioSession?.slicePlan?.energyBuckets ?: FloatArray(0),
+        waveformEnvelope = audioSession?.slicePlan?.waveformEnvelope ?: FloatArray(0),
+        dropTimestampsMs = audioSession?.slicePlan?.dropTimestampsMs ?: emptyList(),
+        positions = positions,
+        isPlaying = isPlaying,
         onScrub = { newMs ->
             isPlaying = false
             playheadMs = newMs.coerceIn(0L, totalDurationMs)
@@ -572,8 +576,8 @@ fun StudioDeckContent(
 
     Spacer(modifier = Modifier.height(20.dp))
 
-    // 5. Riepilogo Output + Footer BEAT-SNAP & ESPORTA REEL
-    OutputSpecsSummaryCard(
+    // 5. Riepilogo Output Hardware Analogico + Footer BEAT-SNAP & ESPORTA REEL
+    StudioOutputSpecsCard(
         specs = outputSpecs,
         modifier = Modifier.fillMaxWidth()
     )
@@ -1055,10 +1059,20 @@ private fun LiveMonitorTimecodeBar(
     val currentClip = remember(positions, curPlayhead) {
         StudioTimelineCore.findClipAtTimelineMs(positions, curPlayhead)?.clip
     }
-    SevenSegmentTimecodeDisplay(
-        timecodeText = "${formatTimecode(curPlayhead)} / ${formatTimecode(totalDurationMs)}",
-        sectionLabel = (currentClip?.section ?: "STUDIO").uppercase(),
-        isSectionLedOn = currentClip != null
+    val timecodeText = remember(curPlayhead / 10L, totalDurationMs / 10L) {
+        "${formatTimecode(curPlayhead)} / ${formatTimecode(totalDurationMs)}"
+    }
+    val sectionText = if (currentClip != null) {
+        "● ${currentClip.section.uppercase(Locale.US)}"
+    } else {
+        "STUDIO"
+    }
+    DotMatrixAmberDisplay(
+        topText = timecodeText,
+        bottomText = sectionText,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(74.dp)
     )
 }
 
@@ -1588,11 +1602,48 @@ private fun AmberWaveformWindow(
     playheadMsProvider: () -> Long,
     beatTimestampsMs: List<Long>,
     energyBuckets: FloatArray,
+    waveformEnvelope: FloatArray,
+    dropTimestampsMs: List<Long>,
+    positions: List<StudioClipPosition>,
+    isPlaying: Boolean,
     onScrub: (Long) -> Unit
 ) {
     val density = LocalDensity.current
+    val viewConfig = LocalViewConfiguration.current
     val currentOnScrub by rememberUpdatedState(onScrub)
     val currentPlayheadProvider by rememberUpdatedState(playheadMsProvider)
+
+    var zoomLevel by remember(totalDurationMs) { mutableFloatStateOf(1f) }
+    var viewportStartFrac by remember(totalDurationMs) { mutableFloatStateOf(0f) }
+
+    val effectiveDropsMs = remember(dropTimestampsMs, positions, totalDurationMs) {
+        if (dropTimestampsMs.isNotEmpty()) {
+            dropTimestampsMs
+        } else {
+            val sectionDrops = positions
+                .filter { (it.clip.section == "DROP" || it.clip.section == "CLIMAX") && it.timelineStartMs > 0L }
+                .map { it.timelineStartMs }
+            if (sectionDrops.isNotEmpty()) {
+                sectionDrops
+            } else if (totalDurationMs > 0L) {
+                listOf((totalDurationMs * 0.70f).roundToLong())
+            } else {
+                emptyList()
+            }
+        }
+    }
+
+    LaunchedEffect(isPlaying, zoomLevel, totalDurationMs) {
+        if (isPlaying && zoomLevel > 1.01f && totalDurationMs > 0L) {
+            snapshotFlow { currentPlayheadProvider() }.collect { curMs ->
+                val span = 1f / zoomLevel
+                val playFrac = (curMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                if (playFrac < viewportStartFrac || playFrac > viewportStartFrac + span * 0.92f) {
+                    viewportStartFrac = (playFrac - span * 0.15f).coerceIn(0f, (1f - span).coerceAtLeast(0f))
+                }
+            }
+        }
+    }
 
     // Pre-allocazione di tutti i Brush/Stroke/Path fuori dal Canvas (zero allocazioni)
     val amberGlassBrush = remember {
@@ -1623,12 +1674,21 @@ private fun AmberWaveformWindow(
         )
     }
     val waveColor = remember { Color(0xFF1F1205) }
-    val beatColor = remember { Color(0xFF542804).copy(alpha = 0.45f) }
+    val beatColor = remember { Color(0xFF542804).copy(alpha = 0.48f) }
+    val dropBeamGlowColor = remember { Color(0xFFFFE5B4).copy(alpha = 0.72f) }
+    val dropBeamCoreColor = remember { Color(0xFFFFF3D6) }
     val playheadColor = remember { Color(0xFFFF5500) }
     val tickColor = remember { Color(0xFF2B1604) }
     val beatStrokePx = remember(density) { with(density) { 1.dp.toPx() } }
+    val dropHaloStrokePx = remember(density) { with(density) { 4.dp.toPx() } }
+    val dropCoreStrokePx = remember(density) { with(density) { 1.6.dp.toPx() } }
     val playheadStrokePx = remember(density) { with(density) { 2.5.dp.toPx() } }
     val pointerPath = remember { Path() }
+
+    val spanFrac = 1f / zoomLevel.coerceIn(1f, 8f)
+    val clampedViewportStart = viewportStartFrac.coerceIn(0f, (1f - spanFrac).coerceAtLeast(0f))
+    val visibleEndFrac = (clampedViewportStart + spanFrac).coerceIn(0f, 1f)
+    val isZoomed = zoomLevel > 1.05f
 
     // Cornice hardware esterna autonoma del quadrante ambra (Slide 03 / Img 2)
     Box(
@@ -1641,7 +1701,7 @@ private fun AmberWaveformWindow(
             .padding(horizontal = 10.dp, vertical = 10.dp)
     ) {
         Column {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(116.dp)
@@ -1649,19 +1709,73 @@ private fun AmberWaveformWindow(
                     .background(amberGlassBrush)
                     .border(2.dp, Color(0xFF070606), RoundedCornerShape(12.dp))
                     .pointerInput(totalDurationMs) {
-                        detectTapGestures { offset ->
-                            if (totalDurationMs > 0L && size.width > 0) {
-                                val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                currentOnScrub((totalDurationMs * frac).roundToLong())
+                        val touchSlop = viewConfig.touchSlop
+                        awaitEachGesture {
+                            val firstDown = awaitFirstDown(requireUnconsumed = false)
+                            var wasMultiTouch = false
+                            var hasDragged = false
+                            var abortedForScroll = false
+                            val downPos = firstDown.position
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount == 0) break
+
+                                if (pressedCount >= 2) {
+                                    wasMultiTouch = true
+                                    val zoomChange = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    val centroid = event.calculateCentroid(useCurrent = true)
+                                    val wPx = size.width.toFloat().coerceAtLeast(1f)
+                                    val oldSpan = 1f / zoomLevel
+                                    val newZoom = (zoomLevel * zoomChange).coerceIn(1f, 8f)
+                                    val newSpan = 1f / newZoom
+                                    val centroidFrac = (centroid.x / wPx).coerceIn(0f, 1f)
+                                    val anchorFrac = viewportStartFrac + centroidFrac * oldSpan
+                                    val panDeltaFrac = (pan.x / wPx) * newSpan
+
+                                    zoomLevel = newZoom
+                                    viewportStartFrac = if (newZoom <= 1.001f) {
+                                        0f
+                                    } else {
+                                        (anchorFrac - centroidFrac * newSpan - panDeltaFrac)
+                                            .coerceIn(0f, (1f - newSpan).coerceAtLeast(0f))
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (!wasMultiTouch && !abortedForScroll) {
+                                    val change = event.changes.firstOrNull { it.id == firstDown.id }
+                                        ?: event.changes.firstOrNull()
+                                    if (change != null && change.pressed) {
+                                        val dx = change.position.x - downPos.x
+                                        val dy = change.position.y - downPos.y
+                                        if (!hasDragged) {
+                                            if (abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.15f) {
+                                                abortedForScroll = true
+                                                continue
+                                            }
+                                            if (abs(dx) > touchSlop) {
+                                                hasDragged = true
+                                            }
+                                        }
+                                        if (hasDragged && totalDurationMs > 0L && size.width > 0) {
+                                            change.consume()
+                                            val curSpan = 1f / zoomLevel
+                                            val curStart = viewportStartFrac.coerceIn(0f, (1f - curSpan).coerceAtLeast(0f))
+                                            val localFrac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            val globalFrac = (curStart + localFrac * curSpan).coerceIn(0f, 1f)
+                                            currentOnScrub((totalDurationMs * globalFrac).roundToLong())
+                                        }
+                                    }
+                                }
                             }
-                        }
-                    }
-                    .pointerInput(totalDurationMs) {
-                        detectDragGestures { change, _ ->
-                            change.consume()
-                            if (totalDurationMs > 0L && size.width > 0) {
-                                val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                currentOnScrub((totalDurationMs * frac).roundToLong())
+
+                            if (!wasMultiTouch && !hasDragged && !abortedForScroll && totalDurationMs > 0L && size.width > 0) {
+                                val curSpan = 1f / zoomLevel
+                                val curStart = viewportStartFrac.coerceIn(0f, (1f - curSpan).coerceAtLeast(0f))
+                                val localFrac = (downPos.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                val globalFrac = (curStart + localFrac * curSpan).coerceIn(0f, 1f)
+                                currentOnScrub((totalDurationMs * globalFrac).roundToLong())
                             }
                         }
                     }
@@ -1678,69 +1792,86 @@ private fun AmberWaveformWindow(
                             start = Offset(0f, 0f),
                             end = Offset(size.width * 0.36f, size.height * 0.85f)
                         )
-                        val dropGlowBrush = Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0xFFFFE5B4).copy(alpha = 0.72f), Color.Transparent)
-                        )
                         onDrawWithContent {
                             drawContent()
                             drawRect(brush = vignetteVBrush)
                             drawRect(brush = vignetteHBrush)
-                            // Riflesso diagonale vetro stile Img 2
                             drawPath(path = glarePath, brush = glareBrush)
-                            // Linea DROP luminosa a ~70% come nella Img 2
-                            val dropX = size.width * 0.70f
-                            drawLine(
-                                brush = dropGlowBrush,
-                                start = Offset(dropX, 16f),
-                                end = Offset(dropX, size.height - 14f),
-                                strokeWidth = 2.5f
-                            )
                         }
                     }
             ) {
+                val boxWidthDp = maxWidth
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
                     val midY = h / 2f
 
-                    // Tacche millimetriche superiori e inferiori
-                    val totalTicks = 48
-                    for (i in 1 until totalTicks) {
-                        val x = (i.toFloat() / totalTicks) * w
-                        val len = if (i % 4 == 0) 10f else 5f
-                        drawLine(tickColor, Offset(x, 0f), Offset(x, len), strokeWidth = 1.4f)
-                        drawLine(tickColor, Offset(x, h - len), Offset(x, h), strokeWidth = 1.4f)
+                    // Tacche millimetriche superiori e inferiori sincronizzate con zoom & pan
+                    val totalTicks = (48f * zoomLevel).roundToInt().coerceAtLeast(48)
+                    val firstTick = (clampedViewportStart * totalTicks).toInt().coerceAtLeast(0)
+                    val lastTick = (visibleEndFrac * totalTicks).toInt().coerceAtMost(totalTicks)
+                    for (i in firstTick..lastTick) {
+                        val tFrac = i.toFloat() / totalTicks.toFloat()
+                        val x = ((tFrac - clampedViewportStart) / spanFrac) * w
+                        if (x in 0f..w) {
+                            val len = if (i % 4 == 0) 10f else 5f
+                            drawLine(tickColor, Offset(x, 0f), Offset(x, len), strokeWidth = 1.4f)
+                            drawLine(tickColor, Offset(x, h - len), Offset(x, h), strokeWidth = 1.4f)
+                        }
                     }
 
-                    // Linee verticali sui beat musicali
+                    // Linee verticali sui beat musicali visibili nella finestra
                     if (totalDurationMs > 0L) {
                         for (beatMs in beatTimestampsMs) {
                             if (beatMs in 0L..totalDurationMs) {
-                                val bx = (beatMs.toFloat() / totalDurationMs.toFloat()) * w
-                                drawLine(
-                                    color = beatColor,
-                                    start = Offset(bx, 12f),
-                                    end = Offset(bx, h - 12f),
-                                    strokeWidth = beatStrokePx
-                                )
+                                val beatFrac = beatMs.toFloat() / totalDurationMs.toFloat()
+                                if (beatFrac in clampedViewportStart..visibleEndFrac) {
+                                    val bx = ((beatFrac - clampedViewportStart) / spanFrac) * w
+                                    drawLine(
+                                        color = beatColor,
+                                        start = Offset(bx, 12f),
+                                        end = Offset(bx, h - 12f),
+                                        strokeWidth = beatStrokePx
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Forma d'onda ad altissima densità (148 barre sottili e nitide)
-                    val bars = 148
-                    val barW = (w / bars) * 0.54f
+                    // Forma d'onda ad alta risoluzione (164 barre con peak-preserving sampling)
+                    val bars = 164
+                    val barW = (w / bars) * 0.56f
+                    val useEnv = waveformEnvelope.isNotEmpty()
+                    val useBuckets = !useEnv && energyBuckets.isNotEmpty()
                     for (i in 0 until bars) {
-                        val frac = i.toFloat() / bars.toFloat()
-                        val energy = if (energyBuckets.isNotEmpty()) {
-                            val exact = frac * (energyBuckets.size - 1)
+                        val bFrac0 = clampedViewportStart + (i.toFloat() / bars.toFloat()) * spanFrac
+                        val bFrac1 = clampedViewportStart + ((i + 1).toFloat() / bars.toFloat()) * spanFrac
+                        val energy = if (useEnv) {
+                            val lastIdx = waveformEnvelope.lastIndex
+                            val exact0 = (bFrac0 * lastIdx).coerceIn(0f, lastIdx.toFloat())
+                            val exact1 = (bFrac1 * lastIdx).coerceIn(0f, lastIdx.toFloat())
+                            val idx0 = exact0.toInt()
+                            val idx1 = exact1.toInt()
+                            if (idx1 > idx0) {
+                                var peak = 0f
+                                for (k in idx0..idx1) {
+                                    if (waveformEnvelope[k] > peak) peak = waveformEnvelope[k]
+                                }
+                                peak.coerceIn(0.08f, 1f)
+                            } else {
+                                val nextIdx = (idx0 + 1).coerceAtMost(lastIdx)
+                                val fracT = exact0 - idx0
+                                (waveformEnvelope[idx0] * (1f - fracT) + waveformEnvelope[nextIdx] * fracT)
+                                    .coerceIn(0.08f, 1f)
+                            }
+                        } else if (useBuckets) {
+                            val exact = ((bFrac0 + bFrac1) * 0.5f) * (energyBuckets.size - 1)
                             val idx0 = exact.toInt().coerceIn(0, energyBuckets.lastIndex)
                             val idx1 = (idx0 + 1).coerceIn(0, energyBuckets.lastIndex)
                             val t = exact - idx0
-                            val interp = energyBuckets[idx0] * (1f - t) + energyBuckets[idx1] * t
-                            interp.coerceIn(0.10f, 1f)
+                            (energyBuckets[idx0] * (1f - t) + energyBuckets[idx1] * t).coerceIn(0.10f, 1f)
                         } else {
-                            0.28f + 0.52f * abs(sin(i * 0.34f))
+                            0.28f + 0.52f * abs(sin(((bFrac0 + bFrac1) * 0.5f) * 52f))
                         }
                         val amp = (h * 0.39f) * energy
                         val x = (i + 0.5f) * (w / bars) - barW / 2f
@@ -1751,72 +1882,111 @@ private fun AmberWaveformWindow(
                         )
                     }
 
+                    // Linee verticali luminose sui DROP reali visibili nella finestra
+                    if (totalDurationMs > 0L) {
+                        for (dropMs in effectiveDropsMs) {
+                            val dropFrac = (dropMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                            if (dropFrac in clampedViewportStart..visibleEndFrac) {
+                                val dx = ((dropFrac - clampedViewportStart) / spanFrac) * w
+                                drawLine(
+                                    color = dropBeamGlowColor,
+                                    start = Offset(dx, 14f),
+                                    end = Offset(dx, h - 12f),
+                                    strokeWidth = dropHaloStrokePx
+                                )
+                                drawLine(
+                                    color = dropBeamCoreColor,
+                                    start = Offset(dx, 14f),
+                                    end = Offset(dx, h - 12f),
+                                    strokeWidth = dropCoreStrokePx
+                                )
+                            }
+                        }
+                    }
+
                     // Playhead verticale arancione con puntale pentagonale superiore
                     val curPlayheadMs = currentPlayheadProvider()
-                    val playFrac = if (totalDurationMs > 0L) (curPlayheadMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f) else 0.5f
-                    val px = playFrac * w
-                    drawLine(
-                        color = playheadColor.copy(alpha = 0.42f),
-                        start = Offset(px, 0f),
-                        end = Offset(px, h),
-                        strokeWidth = playheadStrokePx * 2.4f
-                    )
-                    drawLine(
-                        color = playheadColor,
-                        start = Offset(px, 0f),
-                        end = Offset(px, h),
-                        strokeWidth = playheadStrokePx
-                    )
-                    pointerPath.reset()
-                    pointerPath.moveTo(px - 6f, 0f)
-                    pointerPath.lineTo(px + 6f, 0f)
-                    pointerPath.lineTo(px + 6f, 9f)
-                    pointerPath.lineTo(px, 16f)
-                    pointerPath.lineTo(px - 6f, 9f)
-                    pointerPath.close()
-                    drawPath(pointerPath, playheadColor)
+                    val playFrac = if (totalDurationMs > 0L) {
+                        (curPlayheadMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0.5f
+                    if (playFrac in clampedViewportStart..visibleEndFrac) {
+                        val px = ((playFrac - clampedViewportStart) / spanFrac) * w
+                        drawLine(
+                            color = playheadColor.copy(alpha = 0.42f),
+                            start = Offset(px, 0f),
+                            end = Offset(px, h),
+                            strokeWidth = playheadStrokePx * 2.4f
+                        )
+                        drawLine(
+                            color = playheadColor,
+                            start = Offset(px, 0f),
+                            end = Offset(px, h),
+                            strokeWidth = playheadStrokePx
+                        )
+                        pointerPath.reset()
+                        pointerPath.moveTo(px - 6f, 0f)
+                        pointerPath.lineTo(px + 6f, 0f)
+                        pointerPath.lineTo(px + 6f, 9f)
+                        pointerPath.lineTo(px, 16f)
+                        pointerPath.lineTo(px - 6f, 9f)
+                        pointerPath.close()
+                        drawPath(pointerPath, playheadColor)
+                    }
                 }
 
-                // Etichetta interna DROP nella parte superiore destra
-                Text(
-                    text = "DROP",
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Black,
-                    color = Color(0xFF2B1604),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 14.dp, end = 62.dp)
-                )
-
-                // Pillola centrale ◀ SCRUB ▶ con frecce laterali luminose (Img 2)
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("◀", fontSize = 11.sp, color = FlameOrange)
-                    Box(
-                        modifier = Modifier
-                            .shadow(6.dp, RoundedCornerShape(50))
-                            .background(Color(0xFF231F1D), RoundedCornerShape(50))
-                            .border(1.dp, Color(0xFF0A0807), RoundedCornerShape(50))
-                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "◀ SCRUB ▶",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.8.sp,
-                            color = Color(0xFFF3EFE9)
-                        )
+                // Etichette DROP posizionate dinamicamente sui marker reali visibili
+                if (totalDurationMs > 0L) {
+                    val widthPx = with(density) { boxWidthDp.toPx() }
+                    val badgeHalfPx = with(density) { 22.dp.toPx() }
+                    for (dropMs in effectiveDropsMs) {
+                        val dropFrac = (dropMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                        if (dropFrac in clampedViewportStart..visibleEndFrac) {
+                            val relX = ((dropFrac - clampedViewportStart) / spanFrac) * widthPx
+                            val xOff = (relX - badgeHalfPx).roundToInt().coerceIn(4, (widthPx - badgeHalfPx * 2f - 4f).roundToInt().coerceAtLeast(4))
+                            Text(
+                                text = "▼ DROP",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFF2B1604),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .offset { IntOffset(xOff, with(density) { 10.dp.roundToPx() }) }
+                            )
+                        }
                     }
-                    Text("▶", fontSize = 11.sp, color = FlameOrange)
+                }
+
+                // Pillola centrale ◀ SCRUB ▶ visibile solo a 1.0x per non ostruire lo zoom
+                if (!isZoomed) {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("◀", fontSize = 11.sp, color = FlameOrange)
+                        Box(
+                            modifier = Modifier
+                                .shadow(6.dp, RoundedCornerShape(50))
+                                .background(Color(0xFF231F1D), RoundedCornerShape(50))
+                                .border(1.dp, Color(0xFF0A0807), RoundedCornerShape(50))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "◀ SCRUB ▶",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.8.sp,
+                                color = Color(0xFFF3EFE9)
+                            )
+                        }
+                        Text("▶", fontSize = 11.sp, color = FlameOrange)
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Fascia inferiore della cornice con tacche sinistra, vite centrale 3D, DROP / BEAT GRID (Img 2)
+            // Fascia inferiore della cornice con tacche sinistra, vite centrale 3D, DROP / BEAT GRID o ZOOM X.XX ↺
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1838,12 +2008,28 @@ private fun AmberWaveformWindow(
                     }
                 }
                 HardwareScrewIcon(slotAngleDeg = 35f, modifier = Modifier.size(15.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("DROP", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5AEA7))
-                    Text("BEAT GRID", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5AEA7))
+                if (isZoomed) {
+                    Text(
+                        text = String.format(Locale.US, "ZOOM %.1fx ↺", zoomLevel),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        color = FlameOrange,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                zoomLevel = 1f
+                                viewportStartFrac = 0f
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("DROP", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5AEA7))
+                        Text("BEAT GRID", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5AEA7))
+                    }
                 }
             }
         }
@@ -2017,6 +2203,117 @@ private fun StudioClipRackCard(
                 modifier = Modifier.weight(1f),
                 onClick = onToggleKenBurns
             )
+        }
+    }
+}
+
+/**
+ * Pannello Rack Analogico "SPECIFICHE OUTPUT FINALE" per Studio Deck con 3 schermi LCD dot-matrix.
+ */
+@Composable
+private fun StudioOutputSpecsCard(
+    specs: OutputVideoSpecs,
+    modifier: Modifier = Modifier
+) {
+    AnalogRackPanel(
+        modifier = modifier,
+        cornerRadius = 26.dp,
+        showScrews = true,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HardwareGlowLed(isOn = true, size = 12.dp)
+                Text(
+                    text = "SPECIFICHE OUTPUT FINALE",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
+                    color = TextPrimary,
+                    letterSpacing = 0.8.sp
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = FlameOrange
+            ) {
+                Text(
+                    text = specs.formatBadge,
+                    style = TabularNumberStyle.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF120B05)
+                    ),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        EngravedHardwareDivider()
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = "RISOLUZIONE",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = TextSecondary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        DotMatrixAmberDisplay(
+            topText = specs.resolutionLabel,
+            bottomText = "${specs.formatBadge} • PX",
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(68.dp)
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "FRAME RATE",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                DotMatrixAmberDisplay(
+                    topText = specs.frameRateLabel,
+                    bottomText = "COSTANTE",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "PROFONDITÀ COLORE",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                DotMatrixAmberDisplay(
+                    topText = specs.colorDepthLabel,
+                    bottomText = specs.colorSpaceBadge,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                )
+            }
         }
     }
 }

@@ -13,7 +13,9 @@ data class AudioSlicePlan(
     val startOffsetMs: Long,
     val effectiveBpm: Int,
     val beatTimestampsMs: List<Long>,
-    val energyBuckets: FloatArray
+    val energyBuckets: FloatArray,
+    val waveformEnvelope: FloatArray = FloatArray(0),
+    val dropTimestampsMs: List<Long> = emptyList()
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -21,7 +23,9 @@ data class AudioSlicePlan(
         return startOffsetMs == other.startOffsetMs &&
             effectiveBpm == other.effectiveBpm &&
             beatTimestampsMs == other.beatTimestampsMs &&
-            energyBuckets.contentEquals(other.energyBuckets)
+            energyBuckets.contentEquals(other.energyBuckets) &&
+            waveformEnvelope.contentEquals(other.waveformEnvelope) &&
+            dropTimestampsMs == other.dropTimestampsMs
     }
 
     override fun hashCode(): Int {
@@ -29,6 +33,8 @@ data class AudioSlicePlan(
         result = 31 * result + effectiveBpm
         result = 31 * result + beatTimestampsMs.hashCode()
         result = 31 * result + energyBuckets.contentHashCode()
+        result = 31 * result + waveformEnvelope.contentHashCode()
+        result = 31 * result + dropTimestampsMs.hashCode()
         return result
     }
 }
@@ -259,11 +265,29 @@ object OnsetAudioAnalyzerCore {
             targetDurationMs = safeTargetMs
         )
 
+        // 6. Inviluppo forma d'onda ad alta risoluzione (25ms/frame) + Drop Detection reale
+        val waveformEnvelope = computeWaveformEnvelope(
+            broadband = broadband,
+            onset = onset,
+            winStartFrame = winStartFrame,
+            winEndFrame = winEndFrame
+        )
+        val dropTimestampsMs = detectDropTimestampsMs(
+            broadband = broadband,
+            onset = onset,
+            winStartFrame = winStartFrame,
+            winEndFrame = winEndFrame,
+            targetDurationMs = safeTargetMs,
+            beats = beats
+        )
+
         return AudioSlicePlan(
             startOffsetMs = startOffsetMs,
             effectiveBpm = effectiveBpm,
             beatTimestampsMs = beats,
-            energyBuckets = energyBuckets
+            energyBuckets = energyBuckets,
+            waveformEnvelope = waveformEnvelope,
+            dropTimestampsMs = dropTimestampsMs
         )
     }
 
@@ -497,6 +521,124 @@ object OnsetAudioAnalyzerCore {
         return normalized
     }
 
+    private fun computeWaveformEnvelope(
+        broadband: FloatArray,
+        onset: FloatArray,
+        winStartFrame: Int,
+        winEndFrame: Int
+    ): FloatArray {
+        val count = max(1, winEndFrame - winStartFrame)
+        val raw = FloatArray(count)
+        for (i in 0 until count) {
+            val f = (winStartFrame + i).coerceIn(0, broadband.lastIndex)
+            raw[i] = (0.62f * broadband[f]) + (0.38f * onset[f] * 5500f)
+        }
+        val refPeak = percentile(raw, 0.98f).coerceAtLeast(1f)
+        val env = FloatArray(count)
+        for (i in 0 until count) {
+            env[i] = (raw[i] / refPeak).coerceIn(0.06f, 1.0f)
+        }
+        return env
+    }
+
+    private fun detectDropTimestampsMs(
+        broadband: FloatArray,
+        onset: FloatArray,
+        winStartFrame: Int,
+        winEndFrame: Int,
+        targetDurationMs: Long,
+        beats: List<Long>
+    ): List<Long> {
+        val winLen = winEndFrame - winStartFrame
+        if (winLen < 48 || targetDurationMs <= 0L) {
+            return if (targetDurationMs > 0L) listOf((targetDurationMs * 0.35).roundToLong()) else emptyList()
+        }
+
+        val scanStart = winStartFrame + 16
+        val scanEnd = winEndFrame - 24
+        if (scanEnd <= scanStart) {
+            return listOf((targetDurationMs * 0.35).roundToLong())
+        }
+
+        val scores = FloatArray(winLen)
+        var maxScore = 0f
+        for (f in scanStart..scanEnd) {
+            val preStart = max(winStartFrame, f - 40)
+            var preSum = 0f
+            for (k in preStart until f) preSum += broadband[k]
+            val preAvg = preSum / max(1, f - preStart)
+
+            val postEnd = min(winEndFrame, f + 60)
+            var postSum = 0f
+            for (k in f until postEnd) postSum += broadband[k]
+            val postAvg = postSum / max(1, postEnd - f)
+
+            val ratio = (postAvg - preAvg) / max(1f, preAvg)
+            val s = if (postAvg > preAvg * 1.15f) {
+                ratio.coerceAtLeast(0f) * (1f + onset[f].coerceIn(0f, 3f) * 0.6f)
+            } else {
+                0f
+            }
+            scores[f - winStartFrame] = s
+            if (s > maxScore) maxScore = s
+        }
+
+        val rawDrops = ArrayList<Long>(2)
+        if (maxScore > 0.18f) {
+            // Seleziona fino a 2 picchi di drop distanziati di almeno 3500ms
+            val candidates = ArrayList<Pair<Int, Float>>()
+            for (i in 1 until winLen - 1) {
+                val sc = scores[i]
+                if (sc > maxScore * 0.55f && sc >= scores[i - 1] && sc >= scores[i + 1]) {
+                    candidates.add(i to sc)
+                }
+            }
+            candidates.sortByDescending { it.second }
+            for ((idx, _) in candidates) {
+                val tMs = (idx.toLong() * FRAME_MS.toLong()).coerceIn(0L, targetDurationMs)
+                val snapped = snapDropToBeat(tMs, beats, 260L).coerceIn(0L, targetDurationMs)
+                if (rawDrops.none { kotlin.math.abs(it - snapped) < 3500L }) {
+                    rawDrops.add(snapped)
+                    if (rawDrops.size >= 2) break
+                }
+            }
+        }
+
+        if (rawDrops.isEmpty()) {
+            // Fallback: picco transiente ad alta energia nella fascia 15%..85%
+            val fMin = winStartFrame + (winLen * 0.15f).toInt()
+            val fMax = (winStartFrame + (winLen * 0.85f).toInt()).coerceAtLeast(fMin)
+            var bestFrame = fMin
+            var bestEnergy = -1f
+            for (f in fMin..min(winEndFrame - 1, fMax)) {
+                val e = broadband[f] * (1f + onset[f].coerceIn(0f, 3f) * 0.5f)
+                if (e > bestEnergy) {
+                    bestEnergy = e
+                    bestFrame = f
+                }
+            }
+            val tMs = ((bestFrame - winStartFrame).toLong() * FRAME_MS.toLong()).coerceIn(0L, targetDurationMs)
+            rawDrops.add(snapDropToBeat(tMs, beats, 260L).coerceIn(0L, targetDurationMs))
+        }
+
+        rawDrops.sort()
+        return rawDrops
+    }
+
+    private fun snapDropToBeat(timeMs: Long, beats: List<Long>, toleranceMs: Long): Long {
+        if (beats.isEmpty()) return timeMs
+        var bestBeat = timeMs
+        var bestDist = Long.MAX_VALUE
+        for (b in beats) {
+            val d = kotlin.math.abs(b - timeMs)
+            if (d <= toleranceMs && d < bestDist) {
+                bestDist = d
+                bestBeat = b
+            }
+        }
+        return bestBeat
+    }
+
     private fun foldToHighOctave(bpm: Int): Int {
         var b = bpm
         if (b <= 0) return 136
@@ -530,11 +672,24 @@ object OnsetAudioAnalyzerCore {
         val beats = generateRegularBeats(bpm.toDouble(), targetDurationMs)
         val bucketsCount = max(1, ((targetDurationMs + ENERGY_BUCKET_MS - 1L) / ENERGY_BUCKET_MS).toInt())
         val buckets = FloatArray(bucketsCount) { 0.85f }
+        val envCount = max(1, (targetDurationMs / FRAME_MS.toLong()).toInt())
+        val beatIntervalFrames = max(4, ((60_000.0 / bpm.coerceAtLeast(60)) / FRAME_MS).roundToInt())
+        val env = FloatArray(envCount) { idx ->
+            val phase = (idx % beatIntervalFrames).toFloat() / beatIntervalFrames.toFloat()
+            (0.28f + 0.68f * exp(-phase * 3.8f)).coerceIn(0.10f, 1.0f)
+        }
+        val dropMs = if (targetDurationMs > 0L) {
+            listOf(snapDropToBeat((targetDurationMs * 0.35).roundToLong(), beats, 260L))
+        } else {
+            emptyList()
+        }
         return AudioSlicePlan(
             startOffsetMs = 0L,
             effectiveBpm = bpm,
             beatTimestampsMs = beats,
-            energyBuckets = buckets
+            energyBuckets = buckets,
+            waveformEnvelope = env,
+            dropTimestampsMs = dropMs
         )
     }
 }

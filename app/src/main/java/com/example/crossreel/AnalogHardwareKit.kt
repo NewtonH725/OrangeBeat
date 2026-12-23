@@ -1298,28 +1298,91 @@ fun SevenSegmentTimecodeDisplay(
     }
 }
 
-private val DOT_MATRIX_FONT_5X7: Map<Char, IntArray> = mapOf(
-    'A' to intArrayOf(0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001),
-    'C' to intArrayOf(0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110),
-    'I' to intArrayOf(0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
-    'M' to intArrayOf(0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001),
-    'S' to intArrayOf(0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110),
-    'U' to intArrayOf(0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110),
-    '0' to intArrayOf(0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110),
-    '1' to intArrayOf(0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
-    '2' to intArrayOf(0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111),
-    '3' to intArrayOf(0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110),
-    '4' to intArrayOf(0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010),
-    '5' to intArrayOf(0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110),
-    '6' to intArrayOf(0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110),
-    '7' to intArrayOf(0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000),
-    '8' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110),
-    '9' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110),
-    '%' to intArrayOf(0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011),
-    '-' to intArrayOf(0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000),
-    ' ' to intArrayOf(0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000)
+private class DotMatrixGlyph(
+    val cols: Int,
+    val rows: IntArray
 )
-private val DOT_MATRIX_SPACE = intArrayOf(0, 0, 0, 0, 0, 0, 0)
+
+private val DOT_MATRIX_FONT_5X7: Map<Char, DotMatrixGlyph> = mapOf(
+    'A' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001)),
+    'B' to DotMatrixGlyph(5, intArrayOf(0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110)),
+    'C' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110)),
+    'D' to DotMatrixGlyph(5, intArrayOf(0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100)),
+    'E' to DotMatrixGlyph(5, intArrayOf(0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111)),
+    'F' to DotMatrixGlyph(5, intArrayOf(0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000)),
+    'G' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110)),
+    'H' to DotMatrixGlyph(5, intArrayOf(0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001)),
+    'I' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110)),
+    'J' to DotMatrixGlyph(5, intArrayOf(0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100)),
+    'K' to DotMatrixGlyph(5, intArrayOf(0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001)),
+    'L' to DotMatrixGlyph(5, intArrayOf(0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111)),
+    'M' to DotMatrixGlyph(5, intArrayOf(0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001)),
+    'N' to DotMatrixGlyph(5, intArrayOf(0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001)),
+    'O' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110)),
+    'P' to DotMatrixGlyph(5, intArrayOf(0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000)),
+    'Q' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101)),
+    'R' to DotMatrixGlyph(5, intArrayOf(0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001)),
+    'S' to DotMatrixGlyph(5, intArrayOf(0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110)),
+    'T' to DotMatrixGlyph(5, intArrayOf(0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100)),
+    'U' to DotMatrixGlyph(5, intArrayOf(0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110)),
+    'V' to DotMatrixGlyph(5, intArrayOf(0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100)),
+    'W' to DotMatrixGlyph(5, intArrayOf(0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001)),
+    'X' to DotMatrixGlyph(5, intArrayOf(0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001)),
+    'Y' to DotMatrixGlyph(5, intArrayOf(0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100)),
+    'Z' to DotMatrixGlyph(5, intArrayOf(0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111)),
+    '0' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110)),
+    '1' to DotMatrixGlyph(5, intArrayOf(0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110)),
+    '2' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111)),
+    '3' to DotMatrixGlyph(5, intArrayOf(0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110)),
+    '4' to DotMatrixGlyph(5, intArrayOf(0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010)),
+    '5' to DotMatrixGlyph(5, intArrayOf(0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110)),
+    '6' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110)),
+    '7' to DotMatrixGlyph(5, intArrayOf(0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000)),
+    '8' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110)),
+    '9' to DotMatrixGlyph(5, intArrayOf(0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110)),
+    '%' to DotMatrixGlyph(5, intArrayOf(0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011)),
+    '/' to DotMatrixGlyph(5, intArrayOf(0b00001, 0b00010, 0b00100, 0b00100, 0b00100, 0b01000, 0b10000)),
+    '-' to DotMatrixGlyph(5, intArrayOf(0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000)),
+    '+' to DotMatrixGlyph(5, intArrayOf(0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000)),
+    '*' to DotMatrixGlyph(5, intArrayOf(0b00100, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0b00100)),
+    '(' to DotMatrixGlyph(5, intArrayOf(0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010)),
+    ')' to DotMatrixGlyph(5, intArrayOf(0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000)),
+    '●' to DotMatrixGlyph(5, intArrayOf(0b00000, 0b01110, 0b11111, 0b11111, 0b11111, 0b01110, 0b00000)),
+    ':' to DotMatrixGlyph(3, intArrayOf(0b000, 0b010, 0b010, 0b000, 0b010, 0b010, 0b000)),
+    '.' to DotMatrixGlyph(3, intArrayOf(0b000, 0b000, 0b000, 0b000, 0b000, 0b010, 0b010)),
+    ' ' to DotMatrixGlyph(3, intArrayOf(0b000, 0b000, 0b000, 0b000, 0b000, 0b000, 0b000))
+)
+private val DOT_MATRIX_SPACE = DotMatrixGlyph(3, intArrayOf(0, 0, 0, 0, 0, 0, 0))
+
+private fun normalizeDotMatrixText(raw: String): String {
+    if (raw.isEmpty()) return ""
+    val sb = StringBuilder(raw.length)
+    for (ch in raw) {
+        val mapped = when (ch.uppercaseChar()) {
+            'À', 'Á', 'Â', 'Ã', 'Ä', 'Å' -> 'A'
+            'È', 'É', 'Ê', 'Ë' -> 'E'
+            'Ì', 'Í', 'Î', 'Ï' -> 'I'
+            'Ò', 'Ó', 'Ô', 'Õ', 'Ö' -> 'O'
+            'Ù', 'Ú', 'Û', 'Ü' -> 'U'
+            '×' -> 'X'
+            '•' -> '●'
+            else -> ch.uppercaseChar()
+        }
+        sb.append(mapped)
+    }
+    return sb.toString()
+}
+
+private fun measureDotMatrixCols(text: String): Int {
+    if (text.isEmpty()) return 0
+    var cols = 0
+    for (i in text.indices) {
+        val glyph = DOT_MATRIX_FONT_5X7[text[i]] ?: DOT_MATRIX_SPACE
+        cols += glyph.cols
+        if (i < text.lastIndex) cols += 1
+    }
+    return cols
+}
 
 /**
  * Display LED ambra a matrice di punti 5×7 (stile Slide 04 "MUSICA / 75%"),
@@ -1335,6 +1398,13 @@ fun DotMatrixAmberDisplay(
     val dimDot = remember { Color(0xFF261808) }
     val litDot = remember { Color(0xFFFFB74D) }
     val glowDot = remember { Color(0x55FF7A00) }
+    val normTop = remember(topText) { normalizeDotMatrixText(topText) }
+    val normBottom = remember(bottomText) { normalizeDotMatrixText(bottomText) }
+    val topCols = remember(normTop) { measureDotMatrixCols(normTop) }
+    val bottomCols = remember(normBottom) { measureDotMatrixCols(normBottom) }
+    val requiredCols = remember(topCols, bottomCols) {
+        maxOf(46, topCols + 2, bottomCols + 2)
+    }
 
     RecessedHardwareWell(
         cornerRadius = 10.dp,
@@ -1360,26 +1430,28 @@ fun DotMatrixAmberDisplay(
                     .fillMaxSize()
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
-                val lines = arrayOf(topText.uppercase(), bottomText.uppercase())
                 val rowHeight = size.height / 2f
-                val step = (rowHeight / 8.5f).coerceAtMost(size.width / 46f)
-                val dotR = (step * 0.36f).coerceAtLeast(1.1f)
-                val charW = step * 6f
+                val step = (rowHeight / 8.5f).coerceAtMost(size.width / requiredCols.toFloat())
+                val dotR = (step * 0.36f).coerceAtLeast(1.05f)
 
                 for (lineIdx in 0..1) {
-                    val str = lines[lineIdx]
-                    val totalW = (str.length * charW - step).coerceAtLeast(1f)
+                    val str = if (lineIdx == 0) normTop else normBottom
+                    val lineCols = if (lineIdx == 0) topCols else bottomCols
+                    if (lineCols <= 0) continue
+                    val totalW = ((lineCols - 1) * step).coerceAtLeast(1f)
                     val startX = (size.width - totalW) / 2f
                     val startY = lineIdx * rowHeight + (rowHeight - step * 6.5f) / 2f
 
+                    var colCursor = 0
                     for (chIdx in str.indices) {
                         val glyph = DOT_MATRIX_FONT_5X7[str[chIdx]] ?: DOT_MATRIX_SPACE
-                        val gx = startX + chIdx * charW
+                        val gx = startX + colCursor * step
+                        val gCols = glyph.cols
                         for (r in 0..6) {
-                            val rowBits = glyph[r]
+                            val rowBits = glyph.rows[r]
                             val cy = startY + r * step
-                            for (c in 0..4) {
-                                val lit = ((rowBits shr (4 - c)) and 1) == 1
+                            for (c in 0 until gCols) {
+                                val lit = ((rowBits shr (gCols - 1 - c)) and 1) == 1
                                 val cx = gx + c * step
                                 if (lit) {
                                     drawCircle(glowDot, radius = dotR * 1.9f, center = Offset(cx, cy))
@@ -1389,6 +1461,7 @@ fun DotMatrixAmberDisplay(
                                 }
                             }
                         }
+                        colCursor += gCols + 1
                     }
                 }
             }
