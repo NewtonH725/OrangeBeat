@@ -13,7 +13,7 @@ android {
     // - Z (versionPatch): Incrementa (+1) solo per bug fix, correzioni e upgrade minori.
     val versionMajor = 4 // Incrementa SOLO per introduzione di nuove funzionalità (v4.0.0 Studio Deck Analogico + Anteprima Live & Cache Analisi AI)
     val versionMinor = 4 // Incrementa per upgrade sostanziosi e più importanti (v4.4.0 Unificazione Display Dot-Matrix LCD, Waveform Pinch-to-Zoom & Drop Reali)
-    val versionPatch = 1 // Incrementa per bug fix e upgrade minori (v4.4.1 Restyling 1:1 Riquadro SLIP FINESTRA)
+    val versionPatch = 2 // Incrementa per bug fix e upgrade minori (v4.4.2 Unificazione grafica slider, tasti e maniglioni Studio Deck)
 
     defaultConfig {
         applicationId = "com.example.crossreel"

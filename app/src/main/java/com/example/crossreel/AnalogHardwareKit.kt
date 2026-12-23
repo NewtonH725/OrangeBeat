@@ -1471,20 +1471,22 @@ fun DotMatrixAmberDisplay(
 
 private enum class TransportIconKind { PREV, PLAY, PAUSE, NEXT, UNDO }
 
+/**
+ * Tasto meccanico incassato stile piastra trasporto (Panel 1), riusabile per gruppi di tasti
+ * uniti o pad singoli con micro-LED opzionale in alto a destra.
+ */
 @Composable
-private fun TransportWellKey(
-    iconKind: TransportIconKind,
-    enabled: Boolean,
+fun HardwareWellKey(
     cornerShape: RoundedCornerShape,
+    enabled: Boolean = true,
+    ledState: Boolean? = null,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val iconColor = remember(enabled) {
-        if (enabled) Color(0xFFF3EFE9) else Color(0xFF5D5954)
-    }
     val keyBrush = remember(isPressed, enabled) {
         if (isPressed && enabled) {
             Brush.verticalGradient(listOf(Color(0xFF1D1C1B), Color(0xFF282625)))
@@ -1492,7 +1494,6 @@ private fun TransportWellKey(
             Brush.verticalGradient(listOf(Color(0xFF33302E), Color(0xFF201E1D), Color(0xFF171615)))
         }
     }
-    val undoPath = remember { Path() }
 
     Box(
         modifier = modifier
@@ -1501,10 +1502,10 @@ private fun TransportWellKey(
             .drawWithCache {
                 val topLeftCr = cornerShape.topStart.toPx(size, this)
                 val topRightCr = cornerShape.topEnd.toPx(size, this)
-                val topHighlight = Color.White.copy(alpha = if (isPressed) 0.04f else 0.14f)
+                val topHighlight = Color.White.copy(alpha = if (isPressed || !enabled) 0.04f else 0.14f)
                 onDrawBehind {
                     drawRect(brush = keyBrush)
-                    if (!isPressed) {
+                    if (!isPressed && enabled) {
                         drawLine(
                             color = topHighlight,
                             start = Offset(topLeftCr.coerceAtLeast(4f), 1.5f),
@@ -1523,6 +1524,39 @@ private fun TransportWellKey(
                 onClick()
             },
         contentAlignment = Alignment.Center
+    ) {
+        if (ledState != null) {
+            HardwareGlowLed(
+                isOn = ledState,
+                size = 14.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 5.dp, end = 5.dp)
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+private fun TransportWellKey(
+    iconKind: TransportIconKind,
+    enabled: Boolean,
+    cornerShape: RoundedCornerShape,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val iconColor = remember(enabled) {
+        if (enabled) Color(0xFFF3EFE9) else Color(0xFF5D5954)
+    }
+    val undoPath = remember { Path() }
+
+    HardwareWellKey(
+        cornerShape = cornerShape,
+        enabled = enabled,
+        ledState = null,
+        onClick = onClick,
+        modifier = modifier
     ) {
         Spacer(
             modifier = Modifier
