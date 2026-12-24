@@ -588,46 +588,44 @@ fun StudioDeckContent(
     if (isGenerating) {
         GenerationProgressCard(status = generationStatus)
     } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        val exportWellShape = remember { RoundedCornerShape(9.dp) }
+        RecessedHardwareWell(
+            cornerRadius = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
         ) {
-            TactileHardwareButton(
-                height = 58.dp,
-                cornerRadius = 18.dp,
-                onClick = onToggleBeatSnap
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.5.dp)
             ) {
-                HardwareGlowLed(isOn = beatSnapEnabled, size = 18.dp)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (beatSnapEnabled) "BEAT-SNAP\nON" else "BEAT-SNAP\nOFF",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Black,
-                        lineHeight = 13.sp
-                    ),
-                    color = if (beatSnapEnabled) Color.White else TextMuted
-                )
-            }
-
-            TactileHardwareButton(
-                modifier = Modifier.weight(1f),
-                height = 58.dp,
-                cornerRadius = 24.dp,
-                isAccent = true,
-                onClick = {
-                    isPlaying = false
-                    onExportReel()
+                HardwareWellKey(
+                    cornerShape = exportWellShape,
+                    enabled = !isGenerating,
+                    ledState = null,
+                    onClick = {
+                        isPlaying = false
+                        onExportReel()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        HardwareGlowLed(isOn = true, size = 14.dp)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "ESPORTA REEL",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 1.5.sp
+                            ),
+                            color = Color(0xFFF3EFE9)
+                        )
+                    }
                 }
-            ) {
-                Text(
-                    text = "ESPORTA REEL",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.5.sp
-                    ),
-                    color = Color.White
-                )
             }
         }
     }
@@ -1366,18 +1364,18 @@ private fun StudioTimelineCard(
             }
         }
 
-        // Sezione 3: 4 tasti uniti stile trasporto (sinistra) + LED MAGNET • BEAT-SNAP (destra)
+        // Sezione 3: 4 tasti uniti stile trasporto (sinistra) + Tasto fisico MAGNET • BEAT-SNAP (destra)
         Spacer(modifier = Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             RecessedHardwareWell(
                 cornerRadius = 10.dp,
                 modifier = Modifier
                     .weight(1f)
-                    .height(52.dp)
+                    .height(56.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -1420,42 +1418,69 @@ private fun StudioTimelineCard(
                 }
             }
 
-            MagnetBeatSnapIndicator(
+            MagnetBeatSnapKey(
                 isOn = beatSnapEnabled,
                 onClick = onToggleBeatSnap,
-                modifier = Modifier.width(64.dp)
+                modifier = Modifier
+                    .width(76.dp)
+                    .height(56.dp)
             )
         }
     }
 }
 
 @Composable
-private fun MagnetBeatSnapIndicator(
+private fun MagnetBeatSnapKey(
     isOn: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    val keyShape = remember { RoundedCornerShape(8.dp) }
+    RecessedHardwareWell(
+        cornerRadius = 10.dp,
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        HardwareGlowLed(isOn = isOn, size = 18.dp)
-        Text(
-            text = "MAGNET •\nBEAT-SNAP\n${if (isOn) "ON" else "OFF"}",
-            fontSize = 8.sp,
-            lineHeight = 9.5.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            color = if (isOn) Color(0xFFE6E1DA) else TextMuted
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
+        ) {
+            HardwareWellKey(
+                cornerShape = keyShape,
+                enabled = true,
+                ledState = null,
+                onClick = onClick,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        HardwareGlowLed(isOn = isOn, size = 12.dp)
+                        Text(
+                            text = if (isOn) "ON" else "OFF",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (isOn) FlameOrange else TextMuted
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "MAGNET\nBEAT-SNAP",
+                        fontSize = 7.2.sp,
+                        lineHeight = 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        color = if (isOn) Color(0xFFF3EFE9) else Color(0xFF8C8680)
+                    )
+                }
+            }
+        }
     }
 }
 
