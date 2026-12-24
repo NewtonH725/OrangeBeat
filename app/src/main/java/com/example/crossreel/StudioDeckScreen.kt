@@ -2300,8 +2300,9 @@ private fun StudioOutputSpecsCard(
         )
         Spacer(modifier = Modifier.height(6.dp))
         DotMatrixAmberDisplay(
-            topText = specs.resolutionLabel,
-            bottomText = "${specs.formatBadge} • PX",
+            topText = "${specs.resolutionLabel} PX",
+            bottomText = specs.formatBadge,
+            textScale = 0.90f,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(68.dp)
@@ -2325,6 +2326,7 @@ private fun StudioOutputSpecsCard(
                 DotMatrixAmberDisplay(
                     topText = specs.frameRateLabel,
                     bottomText = "COSTANTE",
+                    textScale = 0.90f,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(68.dp)
@@ -2343,6 +2345,7 @@ private fun StudioOutputSpecsCard(
                 DotMatrixAmberDisplay(
                     topText = specs.colorDepthLabel,
                     bottomText = specs.colorSpaceBadge,
+                    textScale = 0.90f,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(68.dp)

@@ -1393,6 +1393,7 @@ fun DotMatrixAmberDisplay(
     topText: String,
     bottomText: String,
     onClick: (() -> Unit)? = null,
+    textScale: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
     val dimDot = remember { Color(0xFF261808) }
@@ -1431,8 +1432,9 @@ fun DotMatrixAmberDisplay(
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 val rowHeight = size.height / 2f
-                val step = (rowHeight / 8.5f).coerceAtMost(size.width / requiredCols.toFloat())
-                val dotR = (step * 0.36f).coerceAtLeast(1.05f)
+                val baseStep = (rowHeight / 8.5f).coerceAtMost(size.width / requiredCols.toFloat())
+                val step = baseStep * textScale.coerceIn(0.5f, 1.5f)
+                val dotR = (step * 0.36f).coerceAtLeast(0.95f)
 
                 for (lineIdx in 0..1) {
                     val str = if (lineIdx == 0) normTop else normBottom
