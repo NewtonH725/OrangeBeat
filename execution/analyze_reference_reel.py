@@ -288,13 +288,14 @@ def cleanup_buffer_job(buffer_dir: Path, job_uuid: str) -> bool:
 
 def download_video_capped_1080p(url: str, buffer_dir: Path, job_uuid: str) -> Path:
     """Download video via yt-dlp with hard <=1080p cap into isolated UUID file."""
+    if not url.lower().startswith("https://"):
+        raise ValueError(f"Only HTTPS URLs are permitted: {url}")
     buffer_dir.mkdir(parents=True, exist_ok=True)
     outtmpl = str(buffer_dir / f"{job_uuid}.%(ext)s")
     ydl_opts: dict[str, Any] = {
         "format": "bestvideo[height<=1080][vcodec^=avc1]/bestvideo[height<=1080][ext=mp4]/best[height<=1080]/best",
         "outtmpl": outtmpl,
         "noplaylist": True,
-        "enable_file_urls": True,
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,

@@ -17,7 +17,8 @@ data class DesktopUpdateInfo(
     val expectedBytes: Long,
     val releaseNotes: String,
     val platform: TargetPlatform,
-    val isReady: Boolean = false
+    val isReady: Boolean = false,
+    val expectedSha256: String
 )
 
 /**
@@ -40,8 +41,11 @@ object DesktopAppUpdater {
                 updatesDir = DesktopPaths.getUpdatesDir(),
                 minValidBytes = MIN_VALID_INSTALLER_BYTES,
                 userAgent = userAgentFor(platform),
+                requireChecksum = true,
                 parseReleaseJson = ::parseReleaseJson
             ) ?: return@withContext null
+
+            val expectedSha = resolved.expectedSha256 ?: return@withContext null
 
             DesktopUpdateInfo(
                 versionName = resolved.versionName,
@@ -51,7 +55,8 @@ object DesktopAppUpdater {
                 expectedBytes = resolved.expectedBytes,
                 releaseNotes = resolved.releaseNotes,
                 platform = platform,
-                isReady = resolved.isReady
+                isReady = resolved.isReady,
+                expectedSha256 = expectedSha
             )
         } catch (_: Exception) {
             null
@@ -91,7 +96,10 @@ object DesktopAppUpdater {
         update: DesktopUpdateInfo,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        if (update.installerFile.exists() && update.installerFile.length() >= MIN_VALID_INSTALLER_BYTES) {
+        if (update.installerFile.exists() &&
+            update.installerFile.length() >= MIN_VALID_INSTALLER_BYTES &&
+            ReleaseUpdaterCore.verifyFileSha256(update.installerFile, update.expectedSha256)
+        ) {
             val len = update.installerFile.length()
             onProgress(len, len)
             return@withContext true
@@ -102,6 +110,8 @@ object DesktopAppUpdater {
             minValidBytes = MIN_VALID_INSTALLER_BYTES,
             userAgent = userAgentFor(update.platform),
             expectedTotalBytes = update.expectedBytes,
+            expectedSha256 = update.expectedSha256,
+            requireChecksum = true,
             onProgress = onProgress
         )
     }
@@ -109,7 +119,14 @@ object DesktopAppUpdater {
     fun launchInstaller(update: DesktopUpdateInfo): Boolean {
         return try {
             val file = update.installerFile
-            if (!file.exists()) return false
+            val updatesDir = DesktopPaths.getUpdatesDir().canonicalFile.toPath()
+            if (!file.exists() || !file.canonicalFile.toPath().startsWith(updatesDir)) {
+                return false
+            }
+            if (!ReleaseUpdaterCore.verifyFileSha256(file, update.expectedSha256)) {
+                file.delete()
+                return false
+            }
 
             when (update.platform) {
                 TargetPlatform.WINDOWS -> {

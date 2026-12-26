@@ -85,7 +85,7 @@ dependencies {
     implementation(compose.ui)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.swing)
-    implementation("org.json:json:20240303")
+    implementation("org.json:json:20250517")
 }
 
 compose.desktop {

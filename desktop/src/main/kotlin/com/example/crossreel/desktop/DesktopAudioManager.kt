@@ -13,6 +13,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.lang.ProcessBuilder.Redirect
 import java.util.Properties
+import java.util.concurrent.TimeUnit
 
 data class DesktopAudioSession(
     val spec: BundledTrackSpec,
@@ -111,6 +112,7 @@ object DesktopAudioManager {
                 process = ProcessBuilder(
                     ffmpeg,
                     "-v", "quiet",
+                    "-protocol_whitelist", "file,pipe",
                     "-i", audioFile.absolutePath,
                     "-vn",
                     "-ac", "1",
@@ -130,7 +132,10 @@ object DesktopAudioManager {
                         acc.feedPcmChunk(buffer, read)
                     }
                 }
-                process.waitFor()
+                if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    return@withContext null
+                }
                 acc
             } catch (_: Exception) {
                 null

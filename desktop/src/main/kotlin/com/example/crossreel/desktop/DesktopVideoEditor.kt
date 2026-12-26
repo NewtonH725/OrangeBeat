@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 object DesktopVideoEditor {
 
@@ -43,6 +44,8 @@ object DesktopVideoEditor {
         val cmd = mutableListOf<String>()
         cmd.add(ffmpeg)
         cmd.add("-y")
+        cmd.add("-protocol_whitelist")
+        cmd.add("file,pipe")
 
         for (videoIdx in usedIndices) {
             cmd.add("-i")
@@ -148,11 +151,22 @@ object DesktopVideoEditor {
         cmd.add(outputFile.absolutePath)
 
         val process = ProcessBuilder(cmd).redirectErrorStream(true).start()
-        val logOutput = process.inputStream.bufferedReader().use { it.readText() }
-        val exitCode = process.waitFor()
+        val tailBuffer = ArrayDeque<String>(128)
+        process.inputStream.bufferedReader().useLines { lines ->
+            for (line in lines) {
+                if (tailBuffer.size >= 120) tailBuffer.removeFirst()
+                tailBuffer.addLast(line)
+            }
+        }
+        val finished = process.waitFor(10, TimeUnit.MINUTES)
+        if (!finished) {
+            process.destroyForcibly()
+            error("Timeout export FFmpeg (oltre 10 minuti)")
+        }
+        val exitCode = process.exitValue()
 
         if (exitCode != 0 || !outputFile.exists()) {
-            val tail = logOutput.takeLast(800)
+            val tail = tailBuffer.joinToString("\n").takeLast(800)
             error("FFmpeg export fallito (code=$exitCode): $tail")
         }
 

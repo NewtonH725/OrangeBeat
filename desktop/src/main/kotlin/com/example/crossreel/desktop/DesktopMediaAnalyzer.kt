@@ -5,9 +5,11 @@ import com.example.crossreel.MotionTimelineSample
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ProcessBuilder.Redirect
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 data class DesktopVideoProbe(
@@ -30,6 +32,7 @@ object DesktopMediaAnalyzer {
             process = ProcessBuilder(
                 ffprobe,
                 "-v", "quiet",
+                "-protocol_whitelist", "file",
                 "-print_format", "json",
                 "-show_format",
                 "-show_streams",
@@ -38,8 +41,24 @@ object DesktopMediaAnalyzer {
                 .redirectError(Redirect.DISCARD)
                 .start()
 
-            val stdout = process.inputStream.bufferedReader().use { it.readText() }
-            process.waitFor()
+            val stdout = process.inputStream.use { input ->
+                val buf = ByteArray(8 * 1024)
+                val out = ByteArrayOutputStream()
+                var total = 0
+                val maxProbeBytes = 1024 * 1024
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxProbeBytes) break
+                    out.write(buf, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                return@withContext DesktopVideoProbe(0L, null)
+            }
 
             if (stdout.isBlank()) return@withContext DesktopVideoProbe(0L, null)
             val root = JSONObject(stdout)
@@ -129,6 +148,7 @@ object DesktopMediaAnalyzer {
             process = ProcessBuilder(
                 ffmpeg,
                 "-v", "quiet",
+                "-protocol_whitelist", "file,pipe",
                 "-i", file.absolutePath,
                 "-vf", "fps=$fpsExpr,scale=${MotionSadCore.FRAME_WIDTH}:${MotionSadCore.FRAME_HEIGHT}:flags=fast_bilinear",
                 "-frames:v", targetFrames.toString(),
@@ -147,7 +167,9 @@ object DesktopMediaAnalyzer {
                     frames.add(buf)
                 }
             }
-            process.waitFor()
+            if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+            }
             frames
         } catch (_: Exception) {
             emptyList()

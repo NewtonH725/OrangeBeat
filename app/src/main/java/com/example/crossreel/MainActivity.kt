@@ -280,7 +280,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
             downloadedMb = downloadedMb,
             totalMb = totalMb,
             onInstall = {
-                if (AppUpdater.installApk(context, update.apkFile)) {
+                if (AppUpdater.installApk(context, update)) {
                     showUpdateDialog = false
                 }
             },

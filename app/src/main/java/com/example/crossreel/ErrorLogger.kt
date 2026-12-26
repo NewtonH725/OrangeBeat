@@ -2,7 +2,6 @@ package com.example.crossreel
 
 import android.content.Context
 import android.os.Build
-import android.os.Environment
 import android.util.Log
 import androidx.media3.transformer.ExportException
 import java.io.File
@@ -11,8 +10,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Salva i dettagli degli errori di generazione in un file di testo sul telefono, per poterli studiare dopo.
- * File: Android/data/<package>/files/Documents/orangebeat_errors.txt  (accessibile anche via `adb pull`)
+ * Salva i dettagli degli errori di generazione nello storage interno privato dell'app.
+ * File: filesDir/logs/orangebeat_errors.txt
  */
 object ErrorLogger {
     private const val TAG = "OrangeBeatError"
@@ -27,7 +26,7 @@ object ErrorLogger {
     ) {
         Log.e(TAG, "Errore di generazione", error)
         try {
-            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir
+            val dir = File(context.filesDir, "logs")
             dir.mkdirs()
             val file = File(dir, FILE_NAME)
 

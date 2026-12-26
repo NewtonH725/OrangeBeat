@@ -13,14 +13,12 @@ object FfmpegLocator {
     private fun findExecutable(name: String): String? {
         val exeName = if (DesktopPaths.isWindows) "$name.exe" else name
 
-        // 1. Controlla eventuale binario accanto all'applicazione
+        // 1. Controlla eventuale binario bundlato nelle risorse dell'applicazione (mai user.dir)
         val appDirCandidates = listOfNotNull(
-            System.getProperty("compose.application.resources.dir")?.let { File(it, exeName) },
-            File(System.getProperty("user.dir"), exeName),
-            File(System.getProperty("user.dir"), "bin/$exeName")
+            System.getProperty("compose.application.resources.dir")?.let { File(it, exeName) }
         )
         for (candidate in appDirCandidates) {
-            if (candidate.exists() && candidate.isFile) {
+            if (candidate.exists() && candidate.isFile && (DesktopPaths.isWindows || candidate.canExecute())) {
                 return candidate.absolutePath
             }
         }
@@ -49,6 +47,8 @@ object FfmpegLocator {
             )
         }
 
-        return fallbackCandidates.firstOrNull { it.exists() && it.isFile }?.absolutePath
+        return fallbackCandidates.firstOrNull {
+            it.exists() && it.isFile && (DesktopPaths.isWindows || it.canExecute())
+        }?.absolutePath
     }
 }

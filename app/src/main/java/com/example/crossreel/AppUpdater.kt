@@ -2,6 +2,7 @@ package com.example.crossreel
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.util.Log
@@ -10,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Gestore aggiornamenti OTA Android tramite GitHub Releases (NewtonH725/OrangeBeat):
@@ -30,7 +32,8 @@ object AppUpdater {
         val downloadUrl: String,
         val expectedBytes: Long,
         val releaseNotes: String,
-        val isReady: Boolean = false
+        val isReady: Boolean = false,
+        val expectedSha256: String? = null
     )
 
     suspend fun checkForUpdate(context: Context): UpdateInfo? = withContext(Dispatchers.IO) {
@@ -41,8 +44,11 @@ object AppUpdater {
                 updatesDir = File(context.cacheDir, "updates"),
                 minValidBytes = MIN_VALID_APK_BYTES,
                 userAgent = USER_AGENT,
+                requireChecksum = true,
                 parseReleaseJson = ::parseReleaseJson
             ) ?: return@withContext null
+
+            val expectedSha = resolved.expectedSha256 ?: return@withContext null
 
             UpdateInfo(
                 versionName = resolved.versionName,
@@ -51,7 +57,8 @@ object AppUpdater {
                 downloadUrl = resolved.downloadUrl,
                 expectedBytes = resolved.expectedBytes,
                 releaseNotes = resolved.releaseNotes,
-                isReady = resolved.isReady
+                isReady = resolved.isReady,
+                expectedSha256 = expectedSha
             )
         } catch (e: Exception) {
             Log.w(TAG, "Controllo aggiornamenti non riuscito: ${e.message}")
@@ -92,7 +99,11 @@ object AppUpdater {
         update: UpdateInfo,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        if (update.apkFile.exists() && update.apkFile.length() >= MIN_VALID_APK_BYTES) {
+        val expectedSha = update.expectedSha256 ?: return@withContext false
+        if (update.apkFile.exists() &&
+            update.apkFile.length() >= MIN_VALID_APK_BYTES &&
+            ReleaseUpdaterCore.verifyFileSha256(update.apkFile, expectedSha)
+        ) {
             val len = update.apkFile.length()
             onProgress(len, len)
             return@withContext true
@@ -104,11 +115,33 @@ object AppUpdater {
             minValidBytes = MIN_VALID_APK_BYTES,
             userAgent = USER_AGENT,
             expectedTotalBytes = update.expectedBytes,
+            expectedSha256 = expectedSha,
+            requireChecksum = true,
             onProgress = onProgress
         )
     }
 
-    fun installApk(context: Context, apkFile: File): Boolean {
+    fun installApk(context: Context, update: UpdateInfo): Boolean {
+        return installApk(context, update.apkFile, update.expectedSha256)
+    }
+
+    fun installApk(context: Context, apkFile: File, expectedSha256: String? = null): Boolean {
+        val updatesDir = File(context.cacheDir, "updates").canonicalFile.toPath()
+        if (!apkFile.canonicalFile.toPath().startsWith(updatesDir)) {
+            Log.e(TAG, "Percorso APK non autorizzato: ${apkFile.path}")
+            return false
+        }
+        if (expectedSha256.isNullOrBlank() || !ReleaseUpdaterCore.verifyFileSha256(apkFile, expectedSha256)) {
+            Log.e(TAG, "Verifica SHA-256 fallita prima dell'installazione")
+            apkFile.delete()
+            return false
+        }
+        if (!verifyApkMatchesCurrentSignature(context, apkFile)) {
+            Log.e(TAG, "Firma APK scaricato non compatibile con l'app installata")
+            apkFile.delete()
+            return false
+        }
+
         if (!context.packageManager.canRequestPackageInstalls()) {
             val settingsIntent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -132,5 +165,39 @@ object AppUpdater {
         }
         context.startActivity(installIntent)
         return true
+    }
+
+    private fun verifyApkMatchesCurrentSignature(context: Context, apkFile: File): Boolean {
+        return try {
+            val pm = context.packageManager
+            val installedInfo = pm.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+            val archiveInfo = pm.getPackageArchiveInfo(
+                apkFile.absolutePath,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            ) ?: return false
+
+            val installedDigests = installedInfo.signingInfo?.apkContentsSigners
+                ?.map { sha256Bytes(it.toByteArray()) }
+                ?.toSet()
+                .orEmpty()
+            val archiveDigests = archiveInfo.signingInfo?.apkContentsSigners
+                ?.map { sha256Bytes(it.toByteArray()) }
+                ?.toSet()
+                .orEmpty()
+
+            installedDigests.isNotEmpty() && installedDigests == archiveDigests
+        } catch (e: Exception) {
+            Log.w(TAG, "Errore verifica firma APK: ${e.message}")
+            false
+        }
+    }
+
+    private fun sha256Bytes(bytes: ByteArray): String {
+        return MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
     }
 }

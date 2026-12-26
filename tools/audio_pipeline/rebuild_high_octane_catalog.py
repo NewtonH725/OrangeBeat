@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-BASE_DIR = Path("/home/marco/ANTIGRAVITY PROJECT/Montatore")
+BASE_DIR = Path(__file__).resolve().parents[2]
 PIPELINE_DIR = BASE_DIR / "tools" / "audio_pipeline"
 STAGING_V4_DIR = PIPELINE_DIR / "staging_v4"
 OLD_STAGING_DIR = PIPELINE_DIR / "staging"
@@ -130,13 +130,21 @@ def download_or_copy(source: str, dest: Path) -> bool:
         return False
 
     tmp = dest.with_suffix(".tmp")
+    max_download_bytes = 50 * 1024 * 1024  # 50 MB cap
     try:
+        if not source.lower().startswith("https://"):
+            return False
         req = urllib.request.Request(source, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=18) as resp:
             if resp.status != 200:
                 return False
+            downloaded = 0
             with open(tmp, "wb") as f:
-                shutil.copyfileobj(resp, f)
+                while chunk := resp.read(65536):
+                    downloaded += len(chunk)
+                    if downloaded > max_download_bytes:
+                        raise ValueError("File exceeds 50 MB safety limit")
+                    f.write(chunk)
         if tmp.stat().st_size > 200 * 1024:
             tmp.replace(dest)
             return True
@@ -158,7 +166,7 @@ def percentile(values: list[float], p: float) -> float:
 
 def analyze_candidate(file_path: Path, genre: str):
     cmd = [
-        "ffmpeg", "-v", "quiet", "-i", str(file_path),
+        "ffmpeg", "-v", "quiet", "-protocol_whitelist", "file,pipe", "-i", str(file_path),
         "-vn", "-acodec", "pcm_s16le", "-ac", "1", "-ar", str(SAMPLE_RATE),
         "-f", "s16le", "-"
     ]
@@ -358,7 +366,7 @@ def analyze_candidate(file_path: Path, genre: str):
 def export_clean_mp3(src_path: Path, out_path: Path, start_sec: float, genre: str, track_id: str, bpm: int):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
-        "ffmpeg", "-y",
+        "ffmpeg", "-y", "-protocol_whitelist", "file,pipe",
         "-ss", f"{start_sec:.3f}",
         "-i", str(src_path),
         "-t", f"{TARGET_DURATION_SEC:.3f}",
